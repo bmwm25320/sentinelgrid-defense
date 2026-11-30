@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, ShieldAlert, Zap, Skull, FileCode, CheckCircle2, RotateCw } from 'lucide-react';
 import { api } from '../api';
 
@@ -20,6 +20,15 @@ export const SafeDemoModal: React.FC<SafeDemoModalProps> = ({
     details: string;
     status: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -48,8 +57,16 @@ export const SafeDemoModal: React.FC<SafeDemoModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-      <div className="bg-[#131A26] border border-[#1F2937] rounded-2xl w-full max-w-lg p-6 space-y-5 shadow-2xl relative">
+    <div
+      className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#131A26] border border-white/10 rounded-2xl w-full max-w-lg p-6 space-y-5 shadow-2xl relative animate-scale-in"
+      >
         <div className="flex items-center justify-between pb-3 border-b border-[#1F2937]">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">

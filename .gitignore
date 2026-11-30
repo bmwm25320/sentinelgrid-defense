@@ -11,6 +11,12 @@ build/
 # Distribution output
 dist/
 frontend/dist/
+firebase_public/assets/
+firebase_public/index.html
+firebase_public/favicon.svg
+firebase_public/icons.svg
+firebase_public/sentinelgrid.ico
+firebase_public/sentinelgrid.png
 
 # Quarantine and protected test zones
 *quarantine_vault/
@@ -29,4 +35,5 @@ backend/dns_shield_state.json
 backend/safe_backups/
 backend/deception_state.json
 backend/deception_traps/
+backend/deception_quarantine/
 frontend/android/app/google-services.json

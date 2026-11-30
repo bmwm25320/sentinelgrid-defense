@@ -620,15 +620,26 @@ export interface HoneyTokenTrapItem {
   intact: boolean;
   size_bytes: number;
   path: string;
+  folder?: string;
 }
 
 export interface HoneyTokenBreachRecord {
   trap_name: string;
+  target_path?: string;
+  folder?: string;
   category: string;
   mitre_id: string;
   event_type: string;
+  action_attempted?: string;
+  action_taken?: string;
+  attempted_preview?: string;
+  tampered_sha256?: string;
   healed: boolean;
   restored_sha256: string;
+  before_size_bytes?: number;
+  after_size_bytes?: number;
+  suspected_actor?: string;
+  is_simulation?: boolean;
   reaction_ms: number;
   timestamp: string;
 }
@@ -636,10 +647,14 @@ export interface HoneyTokenBreachRecord {
 export interface DeceptionGridStatus {
   armed: boolean;
   traps_dir: string;
+  watched_folders?: string[];
+  custom_watched_folders?: string[];
   traps_count: number;
   intact_count: number;
   repaired_now: number;
   auto_heal_count: number;
+  real_breaches_count?: number;
+  simulated_breaches_count?: number;
   last_deployed_at?: string | null;
   traps: HoneyTokenTrapItem[];
   breaches: HoneyTokenBreachRecord[];
@@ -648,9 +663,14 @@ export interface DeceptionGridStatus {
 export interface SimulateDeceptionResult {
   status: string;
   trap_name: string;
+  target_path?: string;
+  action_attempted?: string;
+  action_taken?: string;
+  attempted_preview?: string;
   tampered_sha256: string;
   restored_sha256: string;
   healed: boolean;
+  is_simulation?: boolean;
   reaction_ms: number;
   mitre_id: string;
   summary: string;

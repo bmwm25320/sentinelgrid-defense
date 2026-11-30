@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { generateWithGeminiFallback, getActiveGeminiKey } from '../utils/geminiClient';
 import { api } from '../api';
+import { useUiFeedback } from './UiFeedback';
 import type {
   GeminiContextState,
   GeminiTaskOption,
@@ -56,19 +57,29 @@ export const GeminiBackgroundCopilot: React.FC<GeminiBackgroundCopilotProps> = (
   const [androidOverlayActive, setAndroidOverlayActive] = useState(false);
   const [androidOverlayPerm, setAndroidOverlayPerm] = useState(false);
 
+  const { toast } = useUiFeedback();
   const [input, setInput] = useState('');
   const [planning, setPlanning] = useState(false);
   const [executingOptId, setExecutingOptId] = useState<string | null>(null);
   const feedEndRef = useRef<HTMLDivElement>(null);
 
-  const [feed, setFeed] = useState<CopilotFeedItem[]>([
+  const [feed, setFeed] = useState<CopilotFeedItem[]>(() => [
     {
       id: 'init',
       role: 'assistant',
-      text: 'Always-On Background Gemini Co-Pilot is watching your active app. Tell me any task you want done — I will give you clear options and execute whichever one you choose.',
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      text: 'Always-On Gemini Co-Pilot is ready. Ask for any security or speed task and pick an option to run it.',
+      timestamp: 'Ready',
     },
   ]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsOpen(false);
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [isOpen]);
 
   useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -129,7 +140,7 @@ export const GeminiBackgroundCopilot: React.FC<GeminiBackgroundCopilotProps> = (
           setAndroidOverlayActive(true);
         }
       } catch (err: any) {
-        alert(`Overlay error: ${err.message}`);
+        toast({ title: 'Overlay Permission', message: err.message || 'Could not toggle overlay.', variant: 'error' });
       }
       return;
     }
@@ -358,7 +369,7 @@ Return ONLY valid JSON:
 
       {/* Interactive Background Co-Pilot Drawer */}
       {isOpen && (
-        <div className="fixed bottom-20 right-3 md:bottom-4 md:right-4 z-50 w-[calc(100vw-1.5rem)] sm:w-[440px] max-h-[75vh] md:max-h-[82vh] bg-[#0B111E]/98 backdrop-blur-xl border border-emerald-500/40 rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="fixed bottom-20 right-3 md:bottom-4 md:right-4 z-50 w-[calc(100vw-1.5rem)] sm:w-[440px] max-h-[75vh] md:max-h-[82vh] bg-[#0B111E]/98 backdrop-blur-xl border border-emerald-500/40 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-scale-in">
           {/* Header */}
           <div className="p-3.5 bg-[#080D18] border-b border-[#1F2937] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">

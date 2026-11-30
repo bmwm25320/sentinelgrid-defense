@@ -24,10 +24,19 @@ export const FastLaptopScanModal: React.FC<FastLaptopScanModalProps> = ({
   const [scanState, setScanState] = useState<FastLaptopScanState | null>(null);
 
   useEffect(() => {
-    let interval: any;
+    let interval: ReturnType<typeof setInterval> | undefined;
+    const startScan = async () => {
+      try {
+        await api.startFastLaptopScan();
+        const s = await api.getFastScanStatus();
+        setScanState(s);
+      } catch (e) {
+        console.error('Failed to start fast laptop scan:', e);
+      }
+    };
+
     if (isOpen) {
-      // Start scan if idle
-      handleStartScan();
+      startScan();
       interval = setInterval(async () => {
         try {
           const s = await api.getFastScanStatus();
@@ -43,17 +52,16 @@ export const FastLaptopScanModal: React.FC<FastLaptopScanModalProps> = ({
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isOpen]);
+  }, [isOpen, onScanComplete]);
 
-  const handleStartScan = async () => {
-    try {
-      await api.startFastLaptopScan();
-      const s = await api.getFastScanStatus();
-      setScanState(s);
-    } catch (e) {
-      console.error('Failed to start fast laptop scan:', e);
-    }
-  };
+  useEffect(() => {
+    if (!isOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -69,8 +77,16 @@ export const FastLaptopScanModal: React.FC<FastLaptopScanModalProps> = ({
   const isDone = scanState?.status === 'COMPLETED';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="bg-[#0D1524] border border-[#1E2E48] rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl relative">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-[#0D1524] border border-white/10 rounded-2xl w-full max-w-xl overflow-hidden shadow-2xl relative animate-scale-in"
+      >
         {/* Top Header */}
         <div className="p-5 border-b border-[#1E2E48] flex items-center justify-between bg-gradient-to-r from-[#0F1E28] via-[#10192A] to-[#0D1524]">
           <div className="flex items-center gap-3">

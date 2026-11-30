@@ -23,6 +23,7 @@ import {
 import type { VaultAccountItem, AuthUser, VaultBreachReport } from '../types';
 import { api } from '../api';
 import { FeatureInfo } from './FeatureInfo';
+import { useUiFeedback } from './UiFeedback';
 import {
   ADMIN_EMAIL,
   reauthenticateGoogleUser,
@@ -36,6 +37,7 @@ interface PasswordVaultViewProps {
 }
 
 export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, initialPin }) => {
+  const { toast, confirm } = useUiFeedback();
   const [pin, setPin] = useState(initialPin || '');
   const [pinInput, setPinInput] = useState('');
   const [isUnlocked, setIsUnlocked] = useState(Boolean(initialPin && initialPin.length >= 4));
@@ -93,6 +95,15 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
 
   const userId = user?.uid || 'default_user';
 
+  const loadEntries = async (currentPin: string) => {
+    try {
+      const res = await api.getVaultEntries(currentPin, userId);
+      setEntries(res.entries || []);
+    } catch (err) {
+      console.error('Failed to load vault entries:', err);
+    }
+  };
+
   // Real-time listener for PIN reset request approval
   useEffect(() => {
     if (!user?.uid) return;
@@ -107,12 +118,31 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
 
   // Automatically load if initialPin provided from AuthGate
   useEffect(() => {
-    if (initialPin && initialPin.length >= 4) {
-      setPin(initialPin);
-      setIsUnlocked(true);
-      loadEntries(initialPin);
-    }
+    let active = true;
+    const init = async () => {
+      if (initialPin && initialPin.length >= 4 && active) {
+        setPin(initialPin);
+        setIsUnlocked(true);
+        await loadEntries(initialPin);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
   }, [initialPin]);
+
+  useEffect(() => {
+    if (!isChangePinModalOpen && !isAddModalOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsChangePinModalOpen(false);
+        setIsAddModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onEsc);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [isChangePinModalOpen, isAddModalOpen]);
 
   const handleUnlockOrSetup = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -131,15 +161,6 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
       setPinError(err.message || 'Incorrect Dedicated Vault PIN');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const loadEntries = async (currentPin: string) => {
-    try {
-      const res = await api.getVaultEntries(currentPin, userId);
-      setEntries(res.entries || []);
-    } catch (err) {
-      console.error('Failed to load vault entries:', err);
     }
   };
 
@@ -187,7 +208,7 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
 
   const handleRequestAdminReset = async () => {
     if (!user) {
-      alert('You must be signed in to request a PIN reset.');
+      toast({ title: 'Sign In Required', message: 'You must be signed in to request a PIN reset.', variant: 'warning' });
       return;
     }
     setIsRequestingReset(true);
@@ -195,8 +216,9 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
     try {
       await requestVaultPinReset(user);
       setResetFeedbackMsg(`PIN reset request sent to SuperAdmin (${ADMIN_EMAIL}). Once approved, you can set a brand-new PIN without entering the old one.`);
+      toast({ title: 'Reset Request Sent', message: 'Admin will be notified to approve your PIN reset.', variant: 'success' });
     } catch (err: any) {
-      alert(`Request failed: ${err.message}`);
+      toast({ title: 'Request Failed', message: err.message, variant: 'error' });
     } finally {
       setIsRequestingReset(false);
     }
@@ -286,7 +308,7 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
   const handleSaveEntry = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!serviceName.trim() || !username.trim() || !password.trim()) {
-      alert('Please fill out Service Name, Username and Password.');
+      toast({ title: 'Missing Details', message: 'Please enter a Service Name, Username, and Password.', variant: 'warning' });
       return;
     }
     try {
@@ -307,19 +329,27 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
       setUsername('');
       setPassword('');
       setNotes('');
+      toast({ title: 'Account Saved', message: `${newEntry.service_name} encrypted and stored in your vault.`, variant: 'success' });
     } catch (err: any) {
-      alert(`Save failed: ${err.message}`);
+      toast({ title: 'Save Failed', message: err.message, variant: 'error' });
     }
   };
 
   const handleDeleteEntry = async (id?: string) => {
     if (!id) return;
-    if (!confirm('Are you sure you want to delete this saved account?')) return;
+    const ok = await confirm({
+      title: 'Delete Saved Account?',
+      message: 'This saved username and password will be permanently removed from your vault.',
+      confirmLabel: 'Delete Account',
+      tone: 'danger',
+    });
+    if (!ok) return;
     try {
       await api.deleteVaultEntry(id, pin, userId);
       await loadEntries(pin);
+      toast({ title: 'Account Deleted', message: 'Removed from your encrypted vault.', variant: 'info' });
     } catch (err: any) {
-      alert(`Delete failed: ${err.message}`);
+      toast({ title: 'Delete Failed', message: err.message, variant: 'error' });
     }
   };
 
@@ -816,7 +846,7 @@ export const PasswordVaultView: React.FC<PasswordVaultViewProps> = ({ user, init
             ) : (
               <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
             )}
-            <span>{checkingBreaches ? 'Checking Leaks...' : 'Dark Web Audit'}</span>
+            <span>{checkingBreaches ? 'Checking Leaks...' : 'Password Leak Check'}</span>
           </button>
 
           <button

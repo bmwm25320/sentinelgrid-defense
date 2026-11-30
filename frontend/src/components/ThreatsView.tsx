@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Shield,
   Search,
@@ -24,12 +24,15 @@ import {
   MapPin,
   Eye,
   ClipboardCheck,
+  Archive,
 } from 'lucide-react';
 import type { ShieldConfig, AlertItem, QuarantineItem, SmartScanState, UsbShieldStatus } from '../types';
 import { api } from '../api';
 import { SafeDemoModal } from './SafeDemoModal';
 import { FastLaptopScanModal } from './FastLaptopScanModal';
 import { FeatureInfo } from './FeatureInfo';
+import { SectionTabs, type SectionTabItem } from './SectionTabs';
+import { useUiFeedback } from './UiFeedback';
 import {
   SentinelDeviceGuard,
   isAndroidNativeApp,
@@ -55,6 +58,8 @@ interface ThreatsViewProps {
   onStartQuickScan: () => void;
   onStartFullScan: () => void;
   onCancelScan?: () => void;
+  sectionTab?: 'scans' | 'quarantine' | 'devices' | 'exclusions';
+  onSectionTabChange?: (tab: 'scans' | 'quarantine' | 'devices' | 'exclusions') => void;
 }
 
 export const ThreatsView: React.FC<ThreatsViewProps> = ({
@@ -68,7 +73,14 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
   onStartQuickScan,
   onStartFullScan,
   onCancelScan,
+  sectionTab: controlledTab,
+  onSectionTabChange,
 }) => {
+  const { toast, confirm } = useUiFeedback();
+  const [localTab, setLocalTab] = useState<'scans' | 'quarantine' | 'devices' | 'exclusions'>('scans');
+  const sectionTab = controlledTab ?? localTab;
+  const setSectionTab = onSectionTabChange ?? setLocalTab;
+
   const [folderPath, setFolderPath] = useState('backend/protected_zone');
   const [folderScanning, setFolderScanning] = useState(false);
   const [folderScanResult, setFolderScanResult] = useState<any>(null);
@@ -105,15 +117,7 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
   const [androidActionMsg, setAndroidActionMsg] = useState<string | null>(null);
   const isAndroidApp = isAndroidNativeApp();
 
-  useEffect(() => {
-    loadExclusionsList();
-    loadUsbShieldStatus();
-    if (isAndroidApp) {
-      loadAndroidSecuritySuite();
-    }
-  }, []);
-
-  const loadAndroidSecuritySuite = async () => {
+  const loadAndroidSecuritySuite = useCallback(async () => {
     try {
       const [nRes, lRes, oRes] = await Promise.all([
         SentinelDeviceGuard.getNotificationShieldStatus(),
@@ -130,16 +134,40 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
     } catch {
       // Ignore if native plugin bridge not present
     }
-  };
+  }, []);
 
-  const loadUsbShieldStatus = async () => {
+  const loadUsbShieldStatus = useCallback(async () => {
     try {
       const res = await api.getUsbStatus();
       setUsbStatus(res);
     } catch {
       // Standalone Android or offline mode
     }
-  };
+  }, []);
+
+  const loadExclusionsList = useCallback(async () => {
+    try {
+      const res = await api.getExclusions();
+      setExclusions(res.exclusions || []);
+    } catch (e) {
+      console.error('Failed to load exclusions:', e);
+    }
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const init = async () => {
+      if (!mounted) return;
+      await Promise.all([loadExclusionsList(), loadUsbShieldStatus()]);
+      if (isAndroidApp && mounted) {
+        await loadAndroidSecuritySuite();
+      }
+    };
+    init();
+    return () => {
+      mounted = false;
+    };
+  }, [isAndroidApp, loadAndroidSecuritySuite, loadExclusionsList, loadUsbShieldStatus]);
 
   const handleRunUsbScan = async () => {
     setUsbScanning(true);
@@ -167,8 +195,17 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
     try {
       const res = await SentinelDeviceGuard.scanInstalledApps();
       setAndroidScanResult(res);
+      toast({
+        title: 'App Audit Complete',
+        message: `Checked ${res.userAppsCount} apps • Security Score: ${res.securityScore}/100.`,
+        variant: 'success',
+      });
     } catch (e: any) {
-      alert(`Android native scan requires installed Android APK: ${e.message}`);
+      toast({
+        title: 'Android App Scan',
+        message: `Requires the installed Android APK: ${e.message}`,
+        variant: 'warning',
+      });
     } finally {
       setAndroidScanning(false);
     }
@@ -218,15 +255,6 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
     }
   };
 
-  const loadExclusionsList = async () => {
-    try {
-      const res = await api.getExclusions();
-      setExclusions(res.exclusions || []);
-    } catch (e) {
-      console.error('Failed to load exclusions:', e);
-    }
-  };
-
   const handleAddExclusion = async () => {
     if (!newExclusionPath.trim()) return;
     setLoadingExclusions(true);
@@ -234,8 +262,9 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
       const res = await api.addExclusion(newExclusionPath.trim());
       setExclusions(res.exclusions || []);
       setNewExclusionPath('');
+      toast({ title: 'Folder Trusted', message: 'Added to your trusted folders list.', variant: 'success' });
     } catch (e: any) {
-      alert(`Failed to add exclusion: ${e.message}`);
+      toast({ title: 'Failed to Add Folder', message: e.message, variant: 'error' });
     } finally {
       setLoadingExclusions(false);
     }
@@ -246,8 +275,9 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
     try {
       const res = await api.removeExclusion(pathToRemove);
       setExclusions(res.exclusions || []);
+      toast({ title: 'Folder Removed', message: 'This folder will now be scanned normally.', variant: 'info' });
     } catch (e: any) {
-      alert(`Failed to remove exclusion: ${e.message}`);
+      toast({ title: 'Remove Failed', message: e.message, variant: 'error' });
     } finally {
       setLoadingExclusions(false);
     }
@@ -271,7 +301,7 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
       setFolderScanResult(res);
       onDataUpdated();
     } catch (e: any) {
-      alert(`Folder scan error: ${e.message}`);
+      toast({ title: 'Folder Scan Error', message: e.message, variant: 'error' });
     } finally {
       setFolderScanning(false);
     }
@@ -286,7 +316,7 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
       setDefenderResult(res);
       onDataUpdated();
     } catch (e: any) {
-      alert(`Defender scan error: ${e.message}`);
+      toast({ title: 'Windows Defender Scan Error', message: e.message, variant: 'error' });
     } finally {
       setDefenderScanning(false);
     }
@@ -297,23 +327,29 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
     try {
       await api.restoreQuarantine(id);
       onDataUpdated();
+      toast({ title: 'File Restored', message: 'Moved back to its original folder.', variant: 'success' });
     } catch (e: any) {
-      alert(`Restore failed: ${e.message}`);
+      toast({ title: 'Restore Failed', message: e.message, variant: 'error' });
     } finally {
       setProcessingId(null);
     }
   };
 
   const handleShred = async (id: string) => {
-    if (!confirm('Are you sure you want to permanently delete this file? It will be safely wiped using DoD standards.')) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Delete File Permanently?',
+      message: 'This file will be permanently wiped and cannot be recovered.',
+      confirmLabel: 'Delete Permanently',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setProcessingId(id);
     try {
       await api.shredQuarantine(id);
       onDataUpdated();
+      toast({ title: 'File Deleted', message: 'Permanently wiped from quarantine.', variant: 'info' });
     } catch (e: any) {
-      alert(`Delete failed: ${e.message}`);
+      toast({ title: 'Delete Failed', message: e.message, variant: 'error' });
     } finally {
       setProcessingId(null);
     }
@@ -322,1023 +358,1104 @@ export const ThreatsView: React.FC<ThreatsViewProps> = ({
   const shieldCards = [
     {
       key: 'layer1_yara' as const,
-      title: 'Real-Time Virus Shield',
-      description: 'Blocks malware the moment a file is downloaded, opened, or copied.',
+      title: 'Real-Time File Shield',
+      description: 'Checks downloads and new files automatically before they can open.',
       enabled: config.layer1_yara,
     },
     {
       key: 'layer2_canary' as const,
-      title: 'Ransomware Folder Guard',
-      description: 'Stops unknown programs from encrypting, locking, or modifying your files.',
+      title: 'Ransomware Folder Lock',
+      description: 'Stops unknown apps from locking or encrypting your personal documents.',
       enabled: config.layer2_canary,
     },
     {
       key: 'layer3_anomaly_threshold' as const,
-      title: 'Suspicious Behavior Blocker',
-      description: 'Stops apps that suddenly try to run hidden system scripts or inject commands.',
+      title: 'Behavior & Script Blocker',
+      description: 'Blocks programs that suddenly try to run hidden background scripts.',
       enabled: config.layer3_anomaly_threshold > 0,
     },
     {
       key: 'layer4_network_guard' as const,
-      title: 'Cloud AI Threat Detection',
-      description: 'Uses smart heuristic models to catch brand-new, previously unseen viruses.',
+      title: 'Smart AI Threat Detector',
+      description: 'Spots brand-new suspicious patterns even before virus lists update.',
       enabled: config.layer4_network_guard,
+    },
+  ];
+
+  const activeShieldsCount = shieldCards.filter((s) => s.enabled).length;
+
+  const tabs: SectionTabItem[] = [
+    {
+      id: 'scans',
+      label: 'Scans & Shields',
+      icon: Shield,
+      badge: `${activeShieldsCount}/4 On`,
+      badgeTone: activeShieldsCount === 4 ? 'emerald' : 'amber',
+    },
+    {
+      id: 'quarantine',
+      label: 'Quarantine & History',
+      icon: Archive,
+      badge: quarantine.length > 0 ? quarantine.length : null,
+      badgeTone: quarantine.length > 0 ? 'amber' : 'slate',
+    },
+    {
+      id: 'devices',
+      label: isAndroidApp ? 'Phone Guards' : 'USB & Mobile Guards',
+      icon: isAndroidApp ? Smartphone : HardDrive,
+    },
+    {
+      id: 'exclusions',
+      label: 'Trusted Folders',
+      icon: FolderCheck,
+      badge: exclusions.length > 0 ? exclusions.length : null,
+      badgeTone: 'slate',
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Section 1: Scan Options */}
-      <div>
-        <div className="mb-3 px-1">
-          <h2 className="text-base font-semibold text-white">Scan Options</h2>
-          <p className="text-xs text-slate-400">Choose how deeply you want to inspect your computer</p>
-        </div>
+      {/* Sub-Navigation */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <SectionTabs tabs={tabs} activeTab={sectionTab} onChange={(id) => setSectionTab(id as typeof sectionTab)} />
 
-        <FeatureInfo
-          tone="emerald"
-          className="mb-4"
-          why="Different situations call for different speeds—from a 10-second check on active memory to a deep inspection of downloads, startup entries, and packed binaries."
-          how="Scans combine known malware signatures, Shannon entropy checks (to spot encrypted/packed payloads), running process inspection, and optional Windows Defender (MpCmdRun) verification."
-        />
+        {!isAndroidApp && (
+          <button
+            type="button"
+            onClick={() => setIsDemoOpen(true)}
+            className="px-3.5 py-2 rounded-xl bg-[#161F30] hover:bg-[#1E2A40] text-amber-300 border border-amber-500/30 flex items-center justify-center gap-2 transition-colors font-medium text-xs shrink-0"
+          >
+            <Zap className="w-3.5 h-3.5 text-amber-400" />
+            <span>Test Protection (Safe Demo)</span>
+          </button>
+        )}
+      </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-4">
-          {/* Quick Scan */}
-          <div className="defender-card p-5 flex flex-col justify-between">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400 mb-3">
-                <Search className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">Quick Scan</h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Checks memory, active programs, and common download locations in under 10 seconds.
-              </p>
+      {/* TAB 1: SCANS & SHIELDS */}
+      {sectionTab === 'scans' && (
+        <div className="space-y-6 animate-fade-in">
+          <div>
+            <div className="mb-3 px-1">
+              <h2 className="text-base font-semibold text-white">Choose a Security Scan</h2>
+              <p className="text-xs text-slate-400">Pick a quick everyday check or inspect a specific folder</p>
             </div>
-            <button
-              onClick={onStartQuickScan}
-              disabled={isScanning}
-              className="mt-4 w-full py-2 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Run Quick Scan'}
-            </button>
-          </div>
 
-          {/* 5-Minute Fast Laptop Scan */}
-          {!isAndroidApp && (
-          <div className="defender-card p-5 flex flex-col justify-between border-cyan-500/30">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 mb-3">
-                <Laptop className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">5-Min Fast Scan</h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Comprehensive 5-stage health sweep across processes, persistence, user folders, and ports.
-              </p>
-            </div>
-            <button
-              onClick={() => setIsFastScanOpen(true)}
-              className="mt-4 w-full py-2 px-3 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
-            >
-              <Laptop className="w-3.5 h-3.5" />
-              <span>5-Min Laptop Scan</span>
-            </button>
-          </div>
-          )}
+            <FeatureInfo
+              tone="emerald"
+              className="mb-4"
+              why="Different checks fit different moments—a 10-second check for daily peace of mind, or a deep check for new downloads."
+              how="Inspects running programs, file signatures, encryption patterns, and Windows Defender results when available."
+            />
 
-          {/* Full Scan */}
-          <div className="defender-card p-5 flex flex-col justify-between">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 mb-3">
-                <Shield className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">Full Maximum Scan</h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                {isAndroidApp
-                  ? 'Full native APK permission audit, Wi-Fi captive portal check & App Lock verification.'
-                  : 'Comprehensive 4-stage sweep across memory, file entropy, open ports, and startup persistence.'}
-              </p>
-            </div>
-            <button
-              onClick={onStartFullScan}
-              disabled={isScanning}
-              className="mt-4 w-full py-2 px-3 rounded-xl bg-[#1A2332] hover:bg-[#222E42] text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {isScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Run Full Scan'}
-            </button>
-          </div>
-
-          {/* Custom Folder Scan & Windows Defender (Desktop only) */}
-          {!isAndroidApp && (
-          <>
-          <div className="defender-card p-5 flex flex-col justify-between">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400 mb-3">
-                <FolderSearch className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">Folder Scan</h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Select a specific folder to inspect for hidden scripts, double extensions, and packed binaries.
-              </p>
-              <div className="mt-3">
-                <input
-                  type="text"
-                  value={folderPath}
-                  onChange={(e) => setFolderPath(e.target.value)}
-                  placeholder="e.g. Downloads or protected_zone"
-                  className="w-full bg-[#0D121D] border border-[#1F2937] rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-purple-500/50"
-                />
-              </div>
-            </div>
-            <button
-              onClick={handleFolderScan}
-              disabled={folderScanning || isScanning}
-              className="mt-4 w-full py-2 px-3 rounded-xl bg-[#1A2332] hover:bg-[#222E42] text-purple-300 border border-purple-500/30 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {folderScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Inspect Folder'}
-            </button>
-          </div>
-
-          {/* Windows Defender Deep Scan Bridge */}
-          <div className="defender-card p-5 flex flex-col justify-between border-blue-500/30">
-            <div>
-              <div className="w-10 h-10 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 mb-3">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">Defender Deep Scan</h3>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                Invokes MpCmdRun.exe alongside SentinelGrid Shannon entropy & AMSI.
-              </p>
-              <div className="mt-3">
-                <input
-                  type="text"
-                  value={defenderPath}
-                  onChange={(e) => setDefenderPath(e.target.value)}
-                  placeholder="e.g. Downloads or file path"
-                  className="w-full bg-[#0D121D] border border-[#1F2937] rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-blue-500/50"
-                />
-              </div>
-            </div>
-            <button
-              onClick={handleDefenderDeepScan}
-              disabled={defenderScanning || isScanning}
-              className="mt-4 w-full py-2 px-3 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/40 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              {defenderScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Defender Bridge Scan'}
-            </button>
-          </div>
-          </>
-          )}
-        </div>
-
-        {/* Live Scan Progress Card */}
-        {isScanning && (
-          <div className="mt-4 p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-[#131A26] to-[#131A26] border border-emerald-500/40 shadow-lg">
-            <div className="flex items-center justify-between mb-3">
-              <div className="flex items-center gap-3">
-                <RotateCw className="w-5 h-5 text-emerald-400 animate-spin" />
+            {/* Primary 3 Scans */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="defender-card p-5 flex flex-col justify-between">
                 <div>
-                  <h4 className="text-sm font-semibold text-white">Scanning your device...</h4>
-                  <p className="text-xs text-slate-400">
-                    {scanState?.stage || 'Checking system memory, running programs, and critical files'}
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                      <Search className="w-5 h-5" />
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 font-medium">
+                      ~10 seconds
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-semibold text-white">Quick Scan</h3>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                    Checks active memory, running apps, and your Downloads folder.
                   </p>
                 </div>
-              </div>
-              {onCancelScan && (
                 <button
-                  onClick={onCancelScan}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition-colors"
+                  type="button"
+                  onClick={onStartQuickScan}
+                  disabled={isScanning}
+                  className="mt-4 w-full py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
                 >
-                  Cancel
+                  {isScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Run Quick Scan'}
                 </button>
-              )}
-            </div>
-
-            <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300"
-                style={{ width: `${Math.min(100, Math.max(15, scanState?.progress || 45))}%` }}
-              />
-            </div>
-
-            <div className="flex items-center justify-between mt-2 text-xs text-slate-400">
-              <span>{scanState?.items_scanned || 424} files and processes checked</span>
-              <span className="text-emerald-400 font-medium">All real-time shields active</span>
-            </div>
-          </div>
-        )}
-
-        {/* Folder Scan Result Notice */}
-        {folderScanResult && (
-          <div className="mt-4 p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-xs text-slate-200 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>
-                Scanned <strong>{folderScanResult.files_scanned || folderScanResult.scanned_files || 0} files</strong> in{' '}
-                <code className="text-emerald-300">{folderScanResult.folder || folderPath}</code>. No threats found.
-              </span>
-            </div>
-            <button
-              onClick={() => setFolderScanResult(null)}
-              className="text-slate-400 hover:text-white"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* Defender Deep Scan Result Notice */}
-        {defenderResult && (
-          <div className={`mt-4 p-4 rounded-xl border text-xs text-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${defenderResult.is_threat ? 'bg-red-950/40 border-red-500/50' : 'bg-blue-950/30 border-blue-500/40'}`}>
-            <div className="flex items-center gap-2.5">
-              {defenderResult.is_threat ? (
-                <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
-              ) : (
-                <CheckCircle2 className="w-5 h-5 text-blue-400 shrink-0" />
-              )}
-              <div>
-                <div className="font-semibold text-white">
-                  Windows Defender Verdict: <span className={defenderResult.is_threat ? 'text-red-400' : 'text-blue-300'}>{defenderResult.threat_name}</span>
-                </div>
-                <div className="text-[11px] text-slate-400 mt-0.5">
-                  Target: <code className="text-slate-300">{defenderResult.target_path}</code> • Entropy: <span className="font-mono text-cyan-300">{defenderResult.sentinelgrid_entropy}/8.0</span> • AMSI: <span className="text-emerald-400">{defenderResult.amsi_status}</span> • Duration: {defenderResult.scan_time_ms}ms
-                </div>
-              </div>
-            </div>
-            <button
-              onClick={() => setDefenderResult(null)}
-              className="text-slate-400 hover:text-white text-xs px-2.5 py-1 rounded bg-slate-800"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* Section 2: Real-Time Protection Toggles */}
-      <div>
-        <div className="mb-3 px-1 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Real-Time Protection</h2>
-            <p className="text-xs text-slate-400">Continuous background shields safeguarding your files and system</p>
-          </div>
-          <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-medium">
-            4 Shields Active
-          </span>
-        </div>
-
-        <FeatureInfo
-          tone="cyan"
-          className="mb-4"
-          why="Manual scans only catch threats after they are already on disk. Real-time shields stop malicious files and ransomware the moment they appear or try to modify your data."
-          how="Background watchers monitor Downloads, Temp, Startup folders, and running processes continuously, locking suspicious files in Quarantine before they can execute."
-        />
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {shieldCards.map((shield) => (
-            <div key={shield.key} className="defender-card p-4 flex items-center justify-between gap-4">
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <h4 className="text-xs font-semibold text-white">{shield.title}</h4>
-                  <span className={`w-1.5 h-1.5 rounded-full ${shield.enabled ? 'bg-emerald-400' : 'bg-slate-600'}`} />
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">{shield.description}</p>
               </div>
 
-              {/* Clean Toggle Switch */}
-              <button
-                onClick={() =>
-                  handleToggle(
-                    shield.key,
-                    shield.key === 'layer3_anomaly_threshold'
-                      ? shield.enabled
-                        ? 0
-                        : 75
-                      : !shield.enabled
-                  )
-                }
-                className={`w-11 h-6 rounded-full transition-colors relative shrink-0 p-0.5 ${
-                  shield.enabled ? 'bg-emerald-500' : 'bg-slate-700'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white transition-transform ${
-                    shield.enabled ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
+              {!isAndroidApp && (
+                <div className="defender-card p-5 flex flex-col justify-between border-cyan-500/25">
+                  <div>
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                        <Laptop className="w-5 h-5" />
+                      </div>
+                      <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 font-medium">
+                        5-Stage Check
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-semibold text-white">5-Minute Deep Check</h3>
+                    <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                      Walks through processes, startup apps, user folders, open ports, and PC settings.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsFastScanOpen(true)}
+                    className="mt-4 w-full py-2.5 px-3 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-semibold transition-colors flex items-center justify-center gap-2"
+                  >
+                    <Laptop className="w-3.5 h-3.5" />
+                    <span>Start 5-Min Check</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="defender-card p-5 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between mb-3">
+                    <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                      <Shield className="w-5 h-5" />
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/[0.05] text-slate-300 border border-white/10 font-medium">
+                      Thorough
+                    </span>
+                  </div>
+                  <h3 className="text-sm font-semibold text-white">Full System Scan</h3>
+                  <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                    {isAndroidApp
+                      ? 'Audits installed apps, Wi-Fi safety, and App Lock configuration.'
+                      : 'Checks running programs, suspicious files, open network ports, and startup items.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onStartFullScan}
+                  disabled={isScanning}
+                  className="mt-4 w-full py-2.5 px-3 rounded-xl bg-[#1A2332] hover:bg-[#222E42] text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {isScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Run Full Scan'}
+                </button>
+              </div>
             </div>
-          ))}
-        </div>
-      </div>
 
-      {/* Section 3: Quarantine & Protection History */}
-      <div>
-        <div className="mb-3 px-1 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Quarantine &amp; Protection History</h2>
-            <p className="text-xs text-slate-400">
-              Items intercepted and safely isolated by your shields. You can restore safe files or delete them permanently.
-            </p>
-          </div>
-          <span className="text-xs text-slate-400">
-            {quarantine.length} isolated item{quarantine.length !== 1 ? 's' : ''}
-          </span>
-        </div>
-
-        <FeatureInfo
-          tone="amber"
-          className="mb-4"
-          why="Immediately deleting a flagged file could cause data loss if a safe custom tool was flagged by mistake."
-          how="Suspicious files are moved into an isolated quarantine vault where they cannot run, letting you review technical details and either restore or permanently shred them."
-        />
-
-        {quarantine.length === 0 && alerts.length === 0 ? (
-          <div className="defender-card p-8 text-center space-y-2">
-            <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto" />
-            <h4 className="text-sm font-semibold text-white">No Threats Detected</h4>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
-              Your device has a clean record. SentinelGrid has not detected any harmful programs or encryption attempts.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {/* Quarantined Vault Items */}
-            {quarantine.map((item) => {
-              const isExpanded = expandedAlertId === item.id;
-              const isProcessing = processingId === item.id;
-
-              return (
-                <div key={item.id} className="defender-card p-4 space-y-3">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-start gap-3">
-                      <div className="w-8 h-8 rounded-lg bg-red-950/60 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0 mt-0.5">
-                        <AlertTriangle className="w-4 h-4" />
+            {/* Targeted Folder & Defender Scans (Desktop) */}
+            {!isAndroidApp && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+                <div className="defender-card p-5 flex flex-col justify-between">
+                  <div>
+                    <div className="flex items-center gap-3 mb-2">
+                      <div className="w-9 h-9 rounded-xl bg-purple-500/10 border border-purple-500/30 flex items-center justify-center text-purple-400 shrink-0">
+                        <FolderSearch className="w-4 h-4" />
                       </div>
                       <div>
-                        <div className="flex items-center gap-2">
-                          <h4 className="text-xs font-semibold text-white">
-                            {item.simple_title || item.threat_name}
-                          </h4>
-                          <span className="text-[10px] px-2 py-0.2 rounded bg-red-950/80 text-red-400 border border-red-500/40 font-medium">
-                            Isolated in Vault
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          {item.simple_description || `File '${item.filename}' quarantined.`}
-                        </p>
-                        <p className="text-[11px] text-slate-400 mt-1">
-                          File: <span className="text-slate-300 font-mono">{item.filename}</span> •{' '}
-                          {item.quarantined_at ? new Date(item.quarantined_at).toLocaleTimeString() : 'Recently'}
-                        </p>
+                        <h3 className="text-sm font-semibold text-white">Check a Specific Folder</h3>
+                        <p className="text-[11px] text-slate-400">Inspect a folder for hidden scripts or disguised files</p>
                       </div>
                     </div>
-
-                    {/* Action buttons */}
-                    <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                    <div className="mt-3 flex gap-2">
+                      <input
+                        type="text"
+                        value={folderPath}
+                        onChange={(e) => setFolderPath(e.target.value)}
+                        placeholder="e.g. Downloads or backend/protected_zone"
+                        className="flex-1 bg-[#0B101A] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-purple-500/50"
+                      />
                       <button
-                        onClick={() => handleRestore(item.id)}
-                        disabled={isProcessing}
-                        className="px-3 py-1.5 rounded-lg bg-[#182232] hover:bg-[#222E42] text-slate-200 border border-[#2B384E] text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                        type="button"
+                        onClick={handleFolderScan}
+                        disabled={folderScanning || isScanning}
+                        className="px-4 py-2 rounded-xl bg-[#1A2332] hover:bg-[#222E42] text-purple-300 border border-purple-500/30 text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 flex items-center gap-1.5"
                       >
-                        <Undo2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>Restore File</span>
-                      </button>
-
-                      <button
-                        onClick={() => handleShred(item.id)}
-                        disabled={isProcessing}
-                        className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 text-red-400" />
-                        <span>Delete Permanently</span>
+                        {folderScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Scan Folder'}
                       </button>
                     </div>
-                  </div>
-
-                  {/* Expandable Technical Details */}
-                  <div className="pt-2 border-t border-[#1F2937]/70">
-                    <button
-                      onClick={() => setExpandedAlertId(isExpanded ? null : item.id)}
-                      className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1"
-                    >
-                      <span>{isExpanded ? 'Hide' : 'Show'} Technical Details (for IT / power users)</span>
-                      {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                    </button>
-
-                    {isExpanded && (
-                      <div className="mt-2.5 p-3 rounded-lg bg-[#0B0F17] border border-[#1F2937] text-[11px] font-mono text-slate-400 space-y-1">
-                        <div>
-                          <span className="text-slate-400">Threat Signature:</span>{' '}
-                          <span className="text-slate-200">{item.threat_name}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">Detection Method:</span>{' '}
-                          <span className="text-slate-200">{item.detection_layer}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">SHA-256 Hash:</span>{' '}
-                          <span className="text-slate-300 break-all">{item.sha256}</span>
-                        </div>
-                        <div>
-                          <span className="text-slate-400">Isolated Path:</span>{' '}
-                          <span className="text-slate-300 break-all">{item.quarantine_path}</span>
-                        </div>
-                      </div>
-                    )}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
 
-      {/* Section 3B: Cross-Platform USB Auto-Shield & Android APK Guard */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* USB Removable Drive Auto-Shield (Desktop only) */}
-        {!isAndroidApp && (
-        <div className="defender-card p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1F2937]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-                <HardDrive className="w-4 h-4" />
+                <div className="defender-card p-5 flex flex-col justify-between border-blue-500/25">
+                  <div>
+                    <div className="flex items-center gap-3 mb-2">
+                      <div className="w-9 h-9 rounded-xl bg-blue-500/10 border border-blue-500/30 flex items-center justify-center text-blue-400 shrink-0">
+                        <ShieldCheck className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h3 className="text-sm font-semibold text-white">Windows Defender Deep Check</h3>
+                        <p className="text-[11px] text-slate-400">Runs Microsoft Defender alongside SentinelGrid checks</p>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex gap-2">
+                      <input
+                        type="text"
+                        value={defenderPath}
+                        onChange={(e) => setDefenderPath(e.target.value)}
+                        placeholder="e.g. Downloads or file path"
+                        className="flex-1 bg-[#0B101A] border border-white/10 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-blue-500/50"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleDefenderDeepScan}
+                        disabled={defenderScanning || isScanning}
+                        className="px-4 py-2 rounded-xl bg-blue-500/20 hover:bg-blue-500/30 text-blue-300 border border-blue-500/35 text-xs font-semibold transition-colors disabled:opacity-50 shrink-0 flex items-center gap-1.5"
+                      >
+                        {defenderScanning ? <RotateCw className="w-3.5 h-3.5 animate-spin" /> : 'Run Check'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
               </div>
+            )}
+
+            {/* Live Scan Progress Card */}
+            {isScanning && (
+              <div className="mt-4 p-5 rounded-2xl bg-gradient-to-r from-emerald-950/40 via-[#131A26] to-[#131A26] border border-emerald-500/40 shadow-lg animate-fade-in">
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-3">
+                    <RotateCw className="w-5 h-5 text-emerald-400 animate-spin" />
+                    <div>
+                      <h4 className="text-sm font-semibold text-white">Scanning your device...</h4>
+                      <p className="text-xs text-slate-400">
+                        {scanState?.stage || 'Checking running apps and important folders'}
+                      </p>
+                    </div>
+                  </div>
+                  {onCancelScan && (
+                    <button
+                      type="button"
+                      onClick={onCancelScan}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 transition-colors"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+
+                <div className="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-300"
+                    style={{ width: `${Math.min(100, Math.max(15, scanState?.progress || 45))}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between mt-2 text-xs text-slate-400">
+                  <span>{scanState?.items_scanned || 424} items checked</span>
+                  <span className="text-emerald-400 font-medium">Real-time shields active</span>
+                </div>
+              </div>
+            )}
+
+            {folderScanResult && (
+              <div className="mt-4 p-4 rounded-xl bg-emerald-950/30 border border-emerald-500/40 text-xs text-slate-200 flex items-center justify-between animate-fade-in">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    Scanned <strong>{folderScanResult.files_scanned || folderScanResult.scanned_files || 0} files</strong> in{' '}
+                    <code className="text-emerald-300">{folderScanResult.folder || folderPath}</code>. No threats found.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFolderScanResult(null)}
+                  className="text-slate-400 hover:text-white text-xs px-2 py-1"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
+            {defenderResult && (
+              <div
+                className={`mt-4 p-4 rounded-xl border text-xs text-slate-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in ${
+                  defenderResult.is_threat ? 'bg-red-950/40 border-red-500/50' : 'bg-blue-950/30 border-blue-500/40'
+                }`}
+              >
+                <div className="flex items-center gap-2.5">
+                  {defenderResult.is_threat ? (
+                    <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+                  ) : (
+                    <CheckCircle2 className="w-5 h-5 text-blue-400 shrink-0" />
+                  )}
+                  <div>
+                    <div className="font-semibold text-white">
+                      Windows Defender Result:{' '}
+                      <span className={defenderResult.is_threat ? 'text-red-400' : 'text-blue-300'}>
+                        {defenderResult.threat_name}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">
+                      Folder: <code className="text-slate-300">{defenderResult.target_path}</code> • Check time: {defenderResult.scan_time_ms}ms
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDefenderResult(null)}
+                  className="text-slate-400 hover:text-white text-xs px-2.5 py-1 rounded bg-slate-800"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Real-Time Protection Toggles */}
+          <div>
+            <div className="mb-3 px-1 flex items-center justify-between">
               <div>
-                <h3 className="text-xs font-bold text-white">USB &amp; Removable Drive Auto-Shield</h3>
-                <p className="text-[11px] text-slate-400">Auto-sweeps flash drives for autorun worms &amp; droppers</p>
+                <h2 className="text-base font-semibold text-white">Automatic Real-Time Shields</h2>
+                <p className="text-xs text-slate-400">Always-on guards that block threats before they can run</p>
               </div>
+              <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-medium">
+                {activeShieldsCount} of 4 Active
+              </span>
             </div>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold">
-              {usbStatus?.status || 'ARMED'}
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {shieldCards.map((shield) => (
+                <div key={shield.key} className="defender-card p-4 flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <h4 className="text-xs font-semibold text-white">{shield.title}</h4>
+                      <span className={`w-1.5 h-1.5 rounded-full ${shield.enabled ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                    </div>
+                    <p className="text-xs text-slate-400 leading-relaxed">{shield.description}</p>
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label={`Toggle ${shield.title}`}
+                    onClick={() =>
+                      handleToggle(
+                        shield.key,
+                        shield.key === 'layer3_anomaly_threshold'
+                          ? shield.enabled
+                            ? 0
+                            : 75
+                          : !shield.enabled
+                      )
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors relative shrink-0 p-0.5 ${
+                      shield.enabled ? 'bg-emerald-500' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`w-5 h-5 rounded-full bg-white transition-transform ${
+                        shield.enabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: QUARANTINE & HISTORY */}
+      {sectionTab === 'quarantine' && (
+        <div className="space-y-4 animate-fade-in">
+          <div className="flex items-center justify-between px-1">
+            <div>
+              <h2 className="text-base font-semibold text-white">Quarantine &amp; Protection History</h2>
+              <p className="text-xs text-slate-400">
+                Suspicious files stopped by your shields are locked safely here so they cannot harm your device.
+              </p>
+            </div>
+            <span className="text-xs text-slate-400">
+              {quarantine.length} isolated item{quarantine.length !== 1 ? 's' : ''}
             </span>
           </div>
 
           <FeatureInfo
-            tone="emerald"
-            why="Flash drives and external disks are a common way autorun worms and hidden droppers spread between computers offline."
-            how="Detects newly mounted removable drives automatically and scans their files for scripts, hidden executables, and malware signatures."
+            tone="amber"
+            why="Moving a suspicious file to quarantine instead of deleting it right away prevents accidental loss if a safe file was flagged."
+            how="Isolated files cannot run or open. You can restore trusted files or permanently delete threats."
           />
 
-          <div className="flex items-center justify-between text-xs text-slate-300 bg-[#0B0F17] border border-[#1F2937] rounded-xl p-3">
-            <div>
-              <div className="font-medium text-white">
-                {(usbStatus?.connected_drives?.length ?? 0) > 0
-                  ? `${usbStatus?.connected_drives.length} USB Drive(s) Connected`
-                  : 'No USB Drives Inserted'}
-              </div>
-              <div className="text-[11px] text-slate-400">
-                {(usbStatus?.connected_drives?.length ?? 0) > 0
-                  ? usbStatus?.connected_drives.map((d) => `${d.mountpoint} (${d.total_gb} GB)`).join(', ')
-                  : 'Watcher triggers automatically on drive mount'}
-              </div>
+          {quarantine.length === 0 && alerts.length === 0 ? (
+            <div className="defender-card p-10 text-center space-y-2.5">
+              <CheckCircle2 className="w-9 h-9 text-emerald-400 mx-auto" />
+              <h4 className="text-sm font-semibold text-white">No Threats Found</h4>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                Your device is clean. SentinelGrid has not needed to isolate any files.
+              </p>
             </div>
-            <button
-              onClick={handleRunUsbScan}
-              disabled={usbScanning}
-              className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
-            >
-              <RotateCw className={`w-3.5 h-3.5 ${usbScanning ? 'animate-spin' : ''}`} />
-              <span>{usbScanning ? 'Scanning...' : 'Scan USB'}</span>
-            </button>
-          </div>
+          ) : (
+            <div className="space-y-3">
+              {quarantine.map((item) => {
+                const isExpanded = expandedAlertId === item.id;
+                const isProcessing = processingId === item.id;
 
-          {usbScanMsg && (
-            <div className="p-2.5 rounded-lg bg-[#0D121D] border border-emerald-500/30 text-[11px] text-emerald-300">
-              {usbScanMsg}
+                return (
+                  <div key={item.id} className="defender-card p-4 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="w-8 h-8 rounded-lg bg-red-950/60 border border-red-500/30 flex items-center justify-center text-red-400 shrink-0 mt-0.5">
+                          <AlertTriangle className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h4 className="text-xs font-semibold text-white">
+                              {item.simple_title || item.threat_name}
+                            </h4>
+                            <span className="text-[10px] px-2 py-0.2 rounded bg-red-950/80 text-red-400 border border-red-500/40 font-medium">
+                              Safely Isolated
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-400 mt-0.5">
+                            {item.simple_description || `File '${item.filename}' was blocked and isolated.`}
+                          </p>
+                          <p className="text-[11px] text-slate-400 mt-1">
+                            File: <span className="text-slate-300 font-mono">{item.filename}</span> •{' '}
+                            {item.quarantined_at ? new Date(item.quarantined_at).toLocaleTimeString() : 'Recently'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+                        <button
+                          type="button"
+                          onClick={() => handleRestore(item.id)}
+                          disabled={isProcessing}
+                          className="px-3 py-1.5 rounded-lg bg-[#182232] hover:bg-[#222E42] text-slate-200 border border-white/10 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                        >
+                          <Undo2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>Restore</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleShred(item.id)}
+                          disabled={isProcessing}
+                          className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-300 border border-red-500/30 text-xs font-medium flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-red-400" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-white/[0.06]">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedAlertId(isExpanded ? null : item.id)}
+                        className="text-[11px] text-slate-400 hover:text-slate-200 flex items-center gap-1"
+                      >
+                        <span>{isExpanded ? 'Hide' : 'Show'} Technical Details</span>
+                        {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-2.5 p-3 rounded-lg bg-[#0B0F17] border border-white/[0.07] text-[11px] font-mono text-slate-400 space-y-1">
+                          <div>
+                            <span className="text-slate-400">Threat Signature:</span>{' '}
+                            <span className="text-slate-200">{item.threat_name}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">Detection Layer:</span>{' '}
+                            <span className="text-slate-200">{item.detection_layer}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">SHA-256 Hash:</span>{' '}
+                            <span className="text-slate-300 break-all">{item.sha256}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400">Vault Path:</span>{' '}
+                            <span className="text-slate-300 break-all">{item.quarantine_path}</span>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
-        )}
+      )}
 
-        {/* Native Android App & Stalkerware Scanner */}
-        <div className="defender-card p-5 space-y-3">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1F2937]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-                <Smartphone className="w-4 h-4" />
-              </div>
-              <div>
-                <h3 className="text-xs font-bold text-white">Android APK &amp; Stalkerware Guard</h3>
-                <p className="text-[11px] text-slate-400">Audits sideloaded APKs, overlay trojans &amp; hidden spyware</p>
-              </div>
-            </div>
-            <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30 font-bold">
-              {isAndroidApp ? 'NATIVE ACTIVE' : 'ANDROID ENGINE'}
-            </span>
-          </div>
-
-          <FeatureInfo
-            tone="cyan"
-            why="Mobile scams often rely on sideloaded spyware APKs, fake banking overlays, and phishing links sent over WhatsApp or SMS."
-            how="Uses native Android services to audit installed APK permissions, watch incoming messaging notifications for phishing URLs, lock sensitive apps with biometrics/PIN, and trigger anti-theft alarm/GPS."
-          />
-
-          {isAndroidApp ? (
-            <div className="space-y-3">
-              {/* Guided 3-Step Android Permission Setup Wizard */}
-              {(() => {
-                const steps = [
-                  {
-                    id: 'notif',
-                    label: '1. Safe Messaging Phishing Shield',
-                    hint: 'Scan WhatsApp/SMS links',
-                    done: Boolean(notifShield?.permissionGranted),
-                    action: () => SentinelDeviceGuard.requestNotificationAccess(),
-                  },
-                  {
-                    id: 'usage',
-                    label: '2. Biometric App Lock Guard',
-                    hint: 'Protect Banking & WhatsApp',
-                    done: Boolean(appLockStatus?.hasUsageStatsPermission),
-                    action: () => SentinelDeviceGuard.requestUsageStatsAccess(),
-                  },
-                  {
-                    id: 'overlay',
-                    label: '3. Floating Gemini Co-Pilot',
-                    hint: 'Overlay bubble across apps',
-                    done: Boolean(overlayStatus?.hasOverlayPermission),
-                    action: () => SentinelDeviceGuard.requestOverlayPermission(),
-                  },
-                ];
-                const completed = steps.filter((s) => s.done).length;
-                return (
-                  <div className="p-3 rounded-xl bg-gradient-to-br from-[#0F1E2E] to-[#0B0F17] border border-cyan-500/30 space-y-2.5 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="font-bold text-white flex items-center gap-1.5">
-                          <span>Mobile Protection Setup Wizard</span>
-                          <span className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${completed === 3 ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30' : 'bg-amber-950 text-amber-300 border border-amber-500/30'}`}>
-                            {completed}/3 Ready
-                          </span>
-                        </div>
-                        <div className="text-[10px] text-slate-400">One-time Android permission setup for full real-time mobile protection</div>
-                      </div>
-                      <button
-                        onClick={loadAndroidSecuritySuite}
-                        className="p-1.5 rounded-lg bg-[#0D121D] border border-[#1F2937] text-cyan-300 hover:text-white shrink-0"
-                        title="Refresh permission status"
-                      >
-                        <RotateCw className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-
-                    <div className="w-full h-1.5 bg-[#0B0F17] rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
-                        style={{ width: `${Math.round((completed / 3) * 100)}%` }}
-                      />
-                    </div>
-
-                    <div className="space-y-1.5">
-                      {steps.map((st) => (
-                        <div key={st.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0F17]/90 border border-[#1F2937]">
-                          <div className="min-w-0">
-                            <div className="font-semibold text-slate-200 truncate">{st.label}</div>
-                            <div className="text-[10px] text-slate-400 truncate">{st.hint}</div>
-                          </div>
-                          {st.done ? (
-                            <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold shrink-0">
-                              ACTIVE
-                            </span>
-                          ) : (
-                            <button
-                              onClick={st.action}
-                              className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold shrink-0"
-                            >
-                              Enable
-                            </button>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-
-                    {completed < 3 && (
-                      <p className="text-[10px] text-amber-300/90 leading-relaxed bg-amber-950/20 border border-amber-500/20 rounded-lg p-2">
-                        Samsung / Android 14-16 Tip: If Notification or Usage Access appears grayed out on sideloaded APKs, open Phone <strong>Settings -&gt; Apps -&gt; SentinelGrid Defense -&gt; ⋮ (top right) -&gt; Allow restricted settings</strong>.
-                      </p>
-                    )}
+      {/* TAB 3: USB & MOBILE GUARDS */}
+      {sectionTab === 'devices' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-fade-in">
+          {!isAndroidApp && (
+            <div className="defender-card p-5 space-y-3">
+              <div className="flex items-center justify-between pb-2 border-b border-white/[0.07]">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                    <HardDrive className="w-4 h-4" />
                   </div>
-                );
-              })()}
+                  <div>
+                    <h3 className="text-xs font-bold text-white">USB &amp; Flash Drive Auto-Shield</h3>
+                    <p className="text-[11px] text-slate-400">Automatically checks plugged-in USB drives for hidden threats</p>
+                  </div>
+                </div>
+                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold">
+                  {usbStatus?.status || 'ARMED'}
+                </span>
+              </div>
 
-              <div className="flex items-center justify-between bg-[#0B0F17] border border-[#1F2937] rounded-xl p-3 text-xs">
+              <FeatureInfo
+                tone="emerald"
+                why="Flash drives are a common way hidden viruses spread offline between computers."
+                how="Watches for newly inserted USB drives and scans them automatically for autorun scripts and malicious files."
+              />
+
+              <div className="flex items-center justify-between text-xs text-slate-300 bg-[#0B0F17] border border-white/[0.07] rounded-xl p-3">
                 <div>
-                  <div className="font-medium text-white">On-Device PackageManager Scanner</div>
+                  <div className="font-medium text-white">
+                    {(usbStatus?.connected_drives?.length ?? 0) > 0
+                      ? `${usbStatus?.connected_drives.length} USB Drive(s) Connected`
+                      : 'No USB Drives Inserted'}
+                  </div>
                   <div className="text-[11px] text-slate-400">
-                    {androidScanResult
-                      ? `Score: ${androidScanResult.securityScore}/100 · ${androidScanResult.userAppsCount} apps · ${androidScanResult.sideloadedCount} sideloaded`
-                      : 'Scan installed Android apps for toxic permissions & stalkerware'}
+                    {(usbStatus?.connected_drives?.length ?? 0) > 0
+                      ? usbStatus?.connected_drives.map((d) => `${d.mountpoint} (${d.total_gb} GB)`).join(', ')
+                      : 'Auto-scan runs automatically when you plug in a USB'}
                   </div>
                 </div>
                 <button
-                  onClick={handleAndroidAppScan}
-                  disabled={androidScanning}
-                  className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
+                  type="button"
+                  onClick={handleRunUsbScan}
+                  disabled={usbScanning}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-semibold flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                 >
-                  <RotateCw className={`w-3.5 h-3.5 ${androidScanning ? 'animate-spin' : ''}`} />
-                  <span>{androidScanning ? 'Auditing...' : 'Scan Apps'}</span>
+                  <RotateCw className={`w-3.5 h-3.5 ${usbScanning ? 'animate-spin' : ''}`} />
+                  <span>{usbScanning ? 'Scanning...' : 'Scan USB'}</span>
                 </button>
               </div>
 
-              {androidScanResult && (
-                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                  {androidScanResult.apps.slice(0, 12).map((app) => (
-                    <div
-                      key={app.packageName}
-                      className={`p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
-                        app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH'
-                          ? 'bg-red-950/30 border-red-500/40'
-                          : app.riskLevel === 'MEDIUM'
-                          ? 'bg-amber-950/20 border-amber-500/30'
-                          : 'bg-[#0B0F17] border-[#1F2937]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-white truncate flex items-center gap-1.5">
-                          {(app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH') && (
-                            <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                          )}
-                          <span>{app.appName}</span>
-                        </div>
-                        <div className="text-[10px] text-slate-400 font-mono truncate">{app.packageName}</div>
-                      </div>
-                      <span
-                        className={`text-[10px] px-2 py-0.5 rounded font-bold shrink-0 ${
-                          app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH'
-                            ? 'bg-red-950 text-red-300 border border-red-500/40'
-                            : app.riskLevel === 'MEDIUM'
-                            ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
-                            : 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
-                        }`}
-                      >
-                        {app.riskLevel}
-                      </span>
-                    </div>
-                  ))}
+              {usbScanMsg && (
+                <div className="p-2.5 rounded-lg bg-[#0D121D] border border-emerald-500/30 text-[11px] text-emerald-300">
+                  {usbScanMsg}
                 </div>
               )}
+            </div>
+          )}
 
-              {/* Safe Messaging Phishing Shield (NotificationListenerService) */}
-              <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1F2937] space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <BellRing className="w-3.5 h-3.5 text-emerald-400" />
-                    <span className="font-semibold text-white">Safe Messaging &amp; Notification Phishing Shield</span>
-                  </div>
-                  {!notifShield?.permissionGranted ? (
-                    <button
-                      onClick={() => SentinelDeviceGuard.requestNotificationAccess()}
-                      className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold"
-                    >
-                      Grant Access
-                    </button>
-                  ) : (
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold">
-                      LISTENING
-                    </span>
-                  )}
+          {/* Native Android App & Stalkerware Scanner */}
+          <div className={`defender-card p-5 space-y-3 ${isAndroidApp ? 'lg:col-span-2' : ''}`}>
+            <div className="flex items-center justify-between pb-2 border-b border-white/[0.07]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
+                  <Smartphone className="w-4 h-4" />
                 </div>
-                {(notifShield?.alerts?.length ?? 0) > 0 ? (
-                  <div className="space-y-1.5 max-h-28 overflow-y-auto">
-                    {notifShield?.alerts.map((al, i) => (
-                      <div key={i} className="p-2 rounded bg-red-950/30 border border-red-500/30 text-[11px] flex justify-between gap-2">
-                        <span className="truncate text-red-200">{al.sourceApp}: {al.url}</span>
-                        <span className="font-bold text-red-400 shrink-0">{al.status}</span>
+                <div>
+                  <h3 className="text-xs font-bold text-white">Android Phone &amp; App Guard</h3>
+                  <p className="text-[11px] text-slate-400">Checks installed apps, message links, app locks, and anti-theft</p>
+                </div>
+              </div>
+              <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/30 font-bold">
+                {isAndroidApp ? 'NATIVE ACTIVE' : 'MOBILE ENGINE'}
+              </span>
+            </div>
+
+            <FeatureInfo
+              tone="cyan"
+              why="Phone scams often use fake sideloaded apps, malicious WhatsApp/SMS links, or screen-overlay tricks."
+              how="Audits installed APK permissions, scans notification links, locks sensitive apps with PIN/fingerprint, and offers anti-theft alarm & GPS."
+            />
+
+            {isAndroidApp ? (
+              <div className="space-y-3">
+                {/* Guided 3-Step Android Permission Setup Wizard */}
+                {(() => {
+                  const steps = [
+                    {
+                      id: 'notif',
+                      label: '1. Safe Messaging Phishing Shield',
+                      hint: 'Check WhatsApp & SMS links automatically',
+                      done: Boolean(notifShield?.permissionGranted),
+                      action: () => SentinelDeviceGuard.requestNotificationAccess(),
+                    },
+                    {
+                      id: 'usage',
+                      label: '2. Biometric App Lock',
+                      hint: 'Protect Banking & Messaging apps',
+                      done: Boolean(appLockStatus?.hasUsageStatsPermission),
+                      action: () => SentinelDeviceGuard.requestUsageStatsAccess(),
+                    },
+                    {
+                      id: 'overlay',
+                      label: '3. Floating AI Co-Pilot',
+                      hint: 'Show quick helper bubble across apps',
+                      done: Boolean(overlayStatus?.hasOverlayPermission),
+                      action: () => SentinelDeviceGuard.requestOverlayPermission(),
+                    },
+                  ];
+                  const completed = steps.filter((s) => s.done).length;
+                  return (
+                    <div className="p-3 rounded-xl bg-gradient-to-br from-[#0F1E2E] to-[#0B0F17] border border-cyan-500/30 space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-white flex items-center gap-1.5">
+                            <span>Mobile Protection Setup</span>
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded font-bold ${
+                                completed === 3
+                                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
+                                  : 'bg-amber-950 text-amber-300 border border-amber-500/30'
+                              }`}
+                            >
+                              {completed}/3 Ready
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-slate-400">One-time phone permissions for full protection</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={loadAndroidSecuritySuite}
+                          className="p-1.5 rounded-lg bg-[#0D121D] border border-white/10 text-cyan-300 hover:text-white shrink-0"
+                          title="Refresh permission status"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-400">Scans WhatsApp, SMS &amp; Telegram notification links automatically.</p>
-                )}
-              </div>
 
-              {/* Biometric / PIN App Lock */}
-              <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1F2937] space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Lock className="w-3.5 h-3.5 text-purple-400" />
-                    <span className="font-semibold text-white">Biometric &amp; PIN App Lock</span>
-                  </div>
-                  {!appLockStatus?.hasUsageStatsPermission ? (
-                    <button
-                      onClick={() => SentinelDeviceGuard.requestUsageStatsAccess()}
-                      className="px-2.5 py-1 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-bold"
-                    >
-                      Enable Usage Access
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => handleToggleAppLock(!appLockEnabled)}
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold border ${
-                        appLockEnabled
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
-                          : 'bg-slate-800 text-slate-300 border-slate-700'
-                      }`}
-                    >
-                      {appLockEnabled ? 'Lock Armed' : 'Arm App Lock'}
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <input
-                    type="text"
-                    value={appLockPackages}
-                    onChange={(e) => setAppLockPackages(e.target.value)}
-                    placeholder="Package IDs (comma separated)"
-                    className="col-span-2 bg-[#0D121D] border border-[#1F2937] rounded px-2 py-1 text-[11px] text-slate-200 font-mono"
-                  />
-                  <input
-                    type="password"
-                    value={appLockPin}
-                    onChange={(e) => setAppLockPin(e.target.value)}
-                    placeholder="PIN"
-                    className="bg-[#0D121D] border border-[#1F2937] rounded px-2 py-1 text-[11px] text-slate-200 font-mono"
-                  />
-                </div>
-              </div>
+                      <div className="w-full h-1.5 bg-[#0B0F17] rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-300"
+                          style={{ width: `${Math.round((completed / 3) * 100)}%` }}
+                        />
+                      </div>
 
-              {/* Anti-Theft Alarm & GPS Locate */}
-              <div className="p-3 rounded-xl bg-[#0B0F17] border border-[#1F2937] space-y-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-white">Anti-Theft Siren &amp; GPS Finder</span>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={handleTriggerAntiTheftAlarm}
-                      className={`px-2.5 py-1 rounded text-[10px] font-bold flex items-center gap-1 border ${
-                        alarmPlaying
-                          ? 'bg-red-500 text-white border-red-400 animate-pulse'
-                          : 'bg-red-500/20 text-red-300 border-red-500/30'
-                      }`}
-                    >
-                      <Volume2 className="w-3 h-3" />
-                      <span>{alarmPlaying ? 'Stop Siren' : 'Sound Alarm'}</span>
-                    </button>
-                    <button
-                      onClick={handleFetchDeviceLocation}
-                      className="px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center gap-1"
-                    >
-                      <MapPin className="w-3 h-3" />
-                      <span>Locate GPS</span>
-                    </button>
-                  </div>
-                </div>
-                {antiTheftLocation?.available && (
-                  <div className="text-[11px] text-cyan-300 font-mono">
-                    GPS: {antiTheftLocation.latitude?.toFixed(5)}, {antiTheftLocation.longitude?.toFixed(5)} (±{Math.round(antiTheftLocation.accuracyMeters || 0)}m)
-                  </div>
-                )}
-                {androidActionMsg && (
-                  <div className="text-[11px] text-emerald-300">{androidActionMsg}</div>
-                )}
-              </div>
+                      <div className="space-y-1.5">
+                        {steps.map((st) => (
+                          <div
+                            key={st.id}
+                            className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0B0F17]/90 border border-white/[0.07]"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold text-slate-200 truncate">{st.label}</div>
+                              <div className="text-[10px] text-slate-400 truncate">{st.hint}</div>
+                            </div>
+                            {st.done ? (
+                              <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold shrink-0">
+                                ACTIVE
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={st.action}
+                                className="px-2.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/40 text-[10px] font-bold shrink-0"
+                              >
+                                Enable
+                              </button>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
 
-              {/* Privacy & Spyware Permission Radar + Real-Time APK Install Guard */}
-              <div className="bg-[#0B0F17] border border-[#1F2937] rounded-xl p-3 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-semibold text-white flex items-center gap-1.5">
-                    <Eye className="w-3.5 h-3.5 text-purple-400" />
-                    <span>Privacy & Spyware Permission Radar</span>
+                <div className="flex items-center justify-between bg-[#0B0F17] border border-white/[0.07] rounded-xl p-3 text-xs">
+                  <div>
+                    <div className="font-medium text-white">Installed App Safety Scan</div>
+                    <div className="text-[11px] text-slate-400">
+                      {androidScanResult
+                        ? `Score: ${androidScanResult.securityScore}/100 · ${androidScanResult.userAppsCount} apps · ${androidScanResult.sideloadedCount} sideloaded`
+                        : 'Check installed apps for risky permissions'}
+                    </div>
                   </div>
                   <button
-                    onClick={async () => {
-                      setAuditingPrivacy(true);
-                      try {
-                        const [priv, alertsRes] = await Promise.all([
-                          SentinelDeviceGuard.auditPrivacyPermissions(),
-                          SentinelDeviceGuard.getInstallGuardAlerts(),
-                        ]);
-                        setAndroidPrivacyAudit(priv);
-                        setInstallAlerts(alertsRes.alerts || []);
-                      } catch (e: any) {
-                        setAndroidActionMsg(`Privacy audit note: ${e.message}`);
-                      } finally {
-                        setAuditingPrivacy(false);
-                      }
-                    }}
-                    disabled={auditingPrivacy}
-                    className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-200 font-bold text-[11px] disabled:opacity-50"
+                    type="button"
+                    onClick={handleAndroidAppScan}
+                    disabled={androidScanning}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs flex items-center gap-1.5 shrink-0 disabled:opacity-50"
                   >
-                    {auditingPrivacy ? 'Auditing...' : 'Audit Permissions'}
+                    <RotateCw className={`w-3.5 h-3.5 ${androidScanning ? 'animate-spin' : ''}`} />
+                    <span>{androidScanning ? 'Scanning...' : 'Scan Apps'}</span>
                   </button>
                 </div>
 
-                {androidPrivacyAudit && (
-                  <div className="space-y-2">
-                    <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
-                      <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <div className="text-slate-400">Cam</div>
-                        <div className="font-bold text-white">{androidPrivacyAudit.cameraCount}</div>
-                      </div>
-                      <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <div className="text-slate-400">Mic</div>
-                        <div className="font-bold text-white">{androidPrivacyAudit.micCount}</div>
-                      </div>
-                      <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <div className="text-slate-400">BgGPS</div>
-                        <div className="font-bold text-amber-300">{androidPrivacyAudit.bgLocationCount}</div>
-                      </div>
-                      <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <div className="text-slate-400">SMS</div>
-                        <div className="font-bold text-red-300">{androidPrivacyAudit.smsCount}</div>
-                      </div>
-                      <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
-                        <div className="text-slate-400">A11y</div>
-                        <div className="font-bold text-cyan-300">{androidPrivacyAudit.accessibilityCount}</div>
-                      </div>
-                    </div>
-                    {[...(androidPrivacyAudit.smsApps || []), ...(androidPrivacyAudit.bgLocationApps || []), ...(androidPrivacyAudit.accessibilityApps || [])]
-                      .slice(0, 6)
-                      .map((item, idx) => (
-                        <div key={`${item.packageName}-${idx}`} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800">
-                          <div className="min-w-0">
-                            <div className="text-white font-medium truncate">{item.appName}</div>
-                            <div className="text-[10px] text-slate-400 font-mono truncate">{item.packageName}</div>
+                {androidScanResult && (
+                  <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                    {androidScanResult.apps.slice(0, 12).map((app) => (
+                      <div
+                        key={app.packageName}
+                        className={`p-2.5 rounded-lg border text-xs flex items-center justify-between gap-2 ${
+                          app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH'
+                            ? 'bg-red-950/30 border-red-500/40'
+                            : app.riskLevel === 'MEDIUM'
+                            ? 'bg-amber-950/20 border-amber-500/30'
+                            : 'bg-[#0B0F17] border-white/[0.07]'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-white truncate flex items-center gap-1.5">
+                            {(app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH') && (
+                              <ShieldAlert className="w-3.5 h-3.5 text-red-400 shrink-0" />
+                            )}
+                            <span>{app.appName}</span>
                           </div>
-                          <button
-                            onClick={() => SentinelDeviceGuard.openAppSettings({ packageName: item.packageName })}
-                            className="px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 text-[10px] font-bold shrink-0"
-                          >
-                            Revoke
-                          </button>
+                          <div className="text-[10px] text-slate-400 font-mono truncate">{app.packageName}</div>
                         </div>
-                      ))}
-                  </div>
-                )}
-
-                {installAlerts.length > 0 && (
-                  <div className="pt-1 border-t border-slate-800 space-y-1">
-                    <div className="text-[10px] font-bold text-cyan-300">REAL-TIME PACKAGE INSTALL GUARD ALERTS</div>
-                    {installAlerts.slice(0, 3).map((al, idx) => (
-                      <div key={`${al.packageName}-${idx}`} className="flex items-center justify-between text-[11px] bg-slate-900/60 px-2 py-1 rounded">
-                        <span className="truncate text-white">{al.appName}</span>
-                        <span className={`font-bold ${al.riskLevel === 'SAFE' ? 'text-emerald-300' : 'text-amber-300'}`}>
-                          {al.riskLevel} ({al.riskScore})
+                        <span
+                          className={`text-[10px] px-2 py-0.5 rounded font-bold shrink-0 ${
+                            app.riskLevel === 'CRITICAL' || app.riskLevel === 'HIGH'
+                              ? 'bg-red-950 text-red-300 border border-red-500/40'
+                              : app.riskLevel === 'MEDIUM'
+                              ? 'bg-amber-950 text-amber-300 border border-amber-500/40'
+                              : 'bg-emerald-950 text-emerald-400 border border-emerald-500/30'
+                          }`}
+                        >
+                          {app.riskLevel}
                         </span>
                       </div>
                     ))}
                   </div>
                 )}
-              </div>
 
-              {/* Clipboard Phishing Guard & Leftover APK Cleaner */}
-              <div className="bg-[#0B0F17] border border-[#1F2937] rounded-xl p-3 space-y-2 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-semibold text-white flex items-center gap-1.5">
-                    <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400" />
-                    <span>Clipboard Phishing & APK Leftover Guard</span>
+                <div className="p-3 rounded-xl bg-[#0B0F17] border border-white/[0.07] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <BellRing className="w-3.5 h-3.5 text-emerald-400" />
+                      <span className="font-semibold text-white">Message Link Shield</span>
+                    </div>
+                    {!notifShield?.permissionGranted ? (
+                      <button
+                        type="button"
+                        onClick={() => SentinelDeviceGuard.requestNotificationAccess()}
+                        className="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold"
+                      >
+                        Grant Access
+                      </button>
+                    ) : (
+                      <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-500/30 font-bold">
+                        LISTENING
+                      </span>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={async () => {
-                        try {
-                          const res = await SentinelDeviceGuard.inspectClipboardSafety();
-                          setClipboardResult(res);
-                        } catch (e: any) {
-                          setAndroidActionMsg(`Clipboard check note: ${e.message}`);
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-bold text-[11px]"
-                    >
-                      Check Clipboard
-                    </button>
-                    <button
-                      onClick={async () => {
-                        await SentinelDeviceGuard.clearClipboard();
-                        setClipboardResult({ hasText: false, status: 'SAFE', riskScore: 0, summary: 'Clipboard wiped cleanly.' });
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px]"
-                    >
-                      Wipe
-                    </button>
-                    <button
-                      onClick={async () => {
-                        try {
-                          const res = await SentinelDeviceGuard.scanDownloadLeftovers();
-                          setDownloadLeftovers(res);
-                        } catch (e: any) {
-                          setAndroidActionMsg(`Downloads scan note: ${e.message}`);
-                        }
-                      }}
-                      className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-bold text-[11px]"
-                    >
-                      Scan APKs
-                    </button>
+                  {(notifShield?.alerts?.length ?? 0) > 0 ? (
+                    <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {notifShield?.alerts.map((al, i) => (
+                        <div key={i} className="p-2 rounded bg-red-950/30 border border-red-500/30 text-[11px] flex justify-between gap-2">
+                          <span className="truncate text-red-200">{al.sourceApp}: {al.url}</span>
+                          <span className="font-bold text-red-400 shrink-0">{al.status}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">Checks WhatsApp, SMS &amp; Telegram links in notifications automatically.</p>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-[#0B0F17] border border-white/[0.07] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Lock className="w-3.5 h-3.5 text-purple-400" />
+                      <span className="font-semibold text-white">Biometric &amp; PIN App Lock</span>
+                    </div>
+                    {!appLockStatus?.hasUsageStatsPermission ? (
+                      <button
+                        type="button"
+                        onClick={() => SentinelDeviceGuard.requestUsageStatsAccess()}
+                        className="px-2.5 py-1 rounded bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[10px] font-bold"
+                      >
+                        Enable Usage Access
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleAppLock(!appLockEnabled)}
+                        className={`px-2.5 py-1 rounded text-[10px] font-bold border ${
+                          appLockEnabled
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-300 border-slate-700'
+                        }`}
+                      >
+                        {appLockEnabled ? 'Lock Armed' : 'Arm App Lock'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={appLockPackages}
+                      onChange={(e) => setAppLockPackages(e.target.value)}
+                      placeholder="Package IDs (comma separated)"
+                      className="col-span-2 bg-[#0D121D] border border-white/10 rounded px-2 py-1 text-[11px] text-slate-200 font-mono"
+                    />
+                    <input
+                      type="password"
+                      value={appLockPin}
+                      onChange={(e) => setAppLockPin(e.target.value)}
+                      placeholder="PIN"
+                      className="bg-[#0D121D] border border-white/10 rounded px-2 py-1 text-[11px] text-slate-200 font-mono"
+                    />
                   </div>
                 </div>
 
-                {clipboardResult && (
-                  <div className={`p-2 rounded-lg border text-[11px] ${
-                    clipboardResult.status === 'DANGEROUS'
-                      ? 'bg-red-950/30 border-red-500/40 text-red-200'
-                      : clipboardResult.status === 'SENSITIVE' || clipboardResult.status === 'SUSPICIOUS'
-                      ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
-                      : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'
-                  }`}>
-                    <strong>{clipboardResult.status}:</strong> {clipboardResult.summary}
+                <div className="p-3 rounded-xl bg-[#0B0F17] border border-white/[0.07] space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-white">Anti-Theft Siren &amp; GPS Finder</span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleTriggerAntiTheftAlarm}
+                        className={`px-2.5 py-1 rounded text-[10px] font-bold flex items-center gap-1 border ${
+                          alarmPlaying
+                            ? 'bg-red-500 text-white border-red-400 animate-pulse'
+                            : 'bg-red-500/20 text-red-300 border-red-500/30'
+                        }`}
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        <span>{alarmPlaying ? 'Stop Siren' : 'Sound Alarm'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleFetchDeviceLocation}
+                        className="px-2.5 py-1 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center gap-1"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        <span>Locate GPS</span>
+                      </button>
+                    </div>
                   </div>
-                )}
+                  {antiTheftLocation?.available && (
+                    <div className="text-[11px] text-cyan-300 font-mono">
+                      GPS: {antiTheftLocation.latitude?.toFixed(5)}, {antiTheftLocation.longitude?.toFixed(5)} (±{Math.round(antiTheftLocation.accuracyMeters || 0)}m)
+                    </div>
+                  )}
+                  {androidActionMsg && (
+                    <div className="text-[11px] text-emerald-300">{androidActionMsg}</div>
+                  )}
+                </div>
 
-                {downloadLeftovers && (
-                  <div className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px] text-slate-300">
-                    Downloads Scan: {downloadLeftovers.count} leftover APK/large file(s) ({downloadLeftovers.totalMb} MB total).
+                <div className="bg-[#0B0F17] border border-white/[0.07] rounded-xl p-3 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-semibold text-white flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-purple-400" />
+                      <span>App Permission Radar</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setAuditingPrivacy(true);
+                        try {
+                          const [priv, alertsRes] = await Promise.all([
+                            SentinelDeviceGuard.auditPrivacyPermissions(),
+                            SentinelDeviceGuard.getInstallGuardAlerts(),
+                          ]);
+                          setAndroidPrivacyAudit(priv);
+                          setInstallAlerts(alertsRes.alerts || []);
+                        } catch (e: any) {
+                          setAndroidActionMsg(`Privacy audit note: ${e.message}`);
+                        } finally {
+                          setAuditingPrivacy(false);
+                        }
+                      }}
+                      disabled={auditingPrivacy}
+                      className="px-2.5 py-1 rounded-lg bg-purple-500/20 hover:bg-purple-500/30 border border-purple-500/40 text-purple-200 font-bold text-[11px] disabled:opacity-50"
+                    >
+                      {auditingPrivacy ? 'Checking...' : 'Check Permissions'}
+                    </button>
                   </div>
-                )}
+
+                  {androidPrivacyAudit && (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-5 gap-1.5 text-center text-[10px]">
+                        <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
+                          <div className="text-slate-400">Cam</div>
+                          <div className="font-bold text-white">{androidPrivacyAudit.cameraCount}</div>
+                        </div>
+                        <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
+                          <div className="text-slate-400">Mic</div>
+                          <div className="font-bold text-white">{androidPrivacyAudit.micCount}</div>
+                        </div>
+                        <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
+                          <div className="text-slate-400">GPS</div>
+                          <div className="font-bold text-amber-300">{androidPrivacyAudit.bgLocationCount}</div>
+                        </div>
+                        <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
+                          <div className="text-slate-400">SMS</div>
+                          <div className="font-bold text-red-300">{androidPrivacyAudit.smsCount}</div>
+                        </div>
+                        <div className="p-1.5 rounded bg-slate-900 border border-slate-800">
+                          <div className="text-slate-400">A11y</div>
+                          <div className="font-bold text-cyan-300">{androidPrivacyAudit.accessibilityCount}</div>
+                        </div>
+                      </div>
+                      {[...(androidPrivacyAudit.smsApps || []), ...(androidPrivacyAudit.bgLocationApps || []), ...(androidPrivacyAudit.accessibilityApps || [])]
+                        .slice(0, 6)
+                        .map((item, idx) => (
+                          <div key={`${item.packageName}-${idx}`} className="flex items-center justify-between gap-2 p-2 rounded-lg bg-slate-900/70 border border-slate-800">
+                            <div className="min-w-0">
+                              <div className="text-white font-medium truncate">{item.appName}</div>
+                              <div className="text-[10px] text-slate-400 font-mono truncate">{item.packageName}</div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => SentinelDeviceGuard.openAppSettings({ packageName: item.packageName })}
+                              className="px-2 py-1 rounded bg-red-500/20 hover:bg-red-500/30 text-red-200 text-[10px] font-bold shrink-0"
+                            >
+                              Revoke
+                            </button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
+                  {installAlerts.length > 0 && (
+                    <div className="pt-1 border-t border-slate-800 space-y-1">
+                      <div className="text-[10px] font-bold text-cyan-300">RECENT APP INSTALL CHECKS</div>
+                      {installAlerts.slice(0, 3).map((al, idx) => (
+                        <div key={`${al.packageName}-${idx}`} className="flex items-center justify-between text-[11px] bg-slate-900/60 px-2 py-1 rounded">
+                          <span className="truncate text-white">{al.appName}</span>
+                          <span className={`font-bold ${al.riskLevel === 'SAFE' ? 'text-emerald-300' : 'text-amber-300'}`}>
+                            {al.riskLevel} ({al.riskScore})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="bg-[#0B0F17] border border-white/[0.07] rounded-xl p-3 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-white flex items-center gap-1.5">
+                      <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Clipboard &amp; Old APK Cleaner</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await SentinelDeviceGuard.inspectClipboardSafety();
+                            setClipboardResult(res);
+                          } catch (e: any) {
+                            setAndroidActionMsg(`Clipboard check note: ${e.message}`);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 font-bold text-[11px]"
+                      >
+                        Check Clipboard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await SentinelDeviceGuard.clearClipboard();
+                          setClipboardResult({ hasText: false, status: 'SAFE', riskScore: 0, summary: 'Clipboard wiped cleanly.' });
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px]"
+                      >
+                        Wipe
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await SentinelDeviceGuard.scanDownloadLeftovers();
+                            setDownloadLeftovers(res);
+                          } catch (e: any) {
+                            setAndroidActionMsg(`Downloads scan note: ${e.message}`);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-bold text-[11px]"
+                      >
+                        Scan APKs
+                      </button>
+                    </div>
+                  </div>
+
+                  {clipboardResult && (
+                    <div
+                      className={`p-2 rounded-lg border text-[11px] ${
+                        clipboardResult.status === 'DANGEROUS'
+                          ? 'bg-red-950/30 border-red-500/40 text-red-200'
+                          : clipboardResult.status === 'SENSITIVE' || clipboardResult.status === 'SUSPICIOUS'
+                          ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                          : 'bg-emerald-950/25 border-emerald-500/30 text-emerald-200'
+                      }`}
+                    >
+                      <strong>{clipboardResult.status}:</strong> {clipboardResult.summary}
+                    </div>
+                  )}
+
+                  {downloadLeftovers && (
+                    <div className="p-2 rounded-lg bg-slate-900/70 border border-slate-800 text-[11px] text-slate-300">
+                      Downloads Scan: {downloadLeftovers.count} leftover APK/large file(s) ({downloadLeftovers.totalMb} MB total).
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ) : (
-            <div className="bg-[#0B0F17] border border-[#1F2937] rounded-xl p-3 text-xs space-y-2">
-              <div className="font-medium text-slate-200">
-                Native Capacitor <code className="text-cyan-400">SentinelDeviceGuard</code> Security Engine Built Into APK
+            ) : (
+              <div className="bg-[#0B0F17] border border-white/[0.07] rounded-xl p-4 text-xs space-y-2">
+                <div className="font-medium text-slate-200">
+                  Built-In Mobile Protection (Android APK)
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  Install the SentinelGrid Android app from <strong>Get Apps</strong> in the top bar to enable phone app scanning, WhatsApp/SMS phishing checks, biometric App Lock, and anti-theft siren &amp; GPS finder.
+                </p>
               </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                On Android phones, this module activates 4 native Kaspersky-tier protections: Sideload/Stalkerware APK Audit, Safe Messaging Notification Phishing Listener, Biometric/PIN App Lock (<code className="text-slate-300">BiometricPrompt</code>), and Anti-Theft Siren &amp; GPS Locator.
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: TRUSTED FOLDERS / EXCLUSIONS */}
+      {sectionTab === 'exclusions' && (
+        <div className="space-y-4 animate-fade-in">
+          <div className="flex items-center justify-between px-1">
+            <div>
+              <h2 className="text-base font-semibold text-white">Trusted Folders (Scan Exclusions)</h2>
+              <p className="text-xs text-slate-400">
+                Folders added here are skipped by real-time scans so developer tools or custom apps run without interruptions.
               </p>
             </div>
-          )}
-        </div>
-      </div>
-
-      {/* Section 4: Allowed Folders & Exclusions */}
-      <div>
-        <div className="mb-3 px-1 flex items-center justify-between">
-          <div>
-            <h2 className="text-base font-semibold text-white">Allowed Folders &amp; Exclusions</h2>
-            <p className="text-xs text-slate-400">
-              Folders you trust won't be scanned. Use this if a trusted tool or developer folder is being slowed down.
-            </p>
+            <span className="text-xs text-slate-400">
+              {exclusions.length} trusted path{exclusions.length !== 1 ? 's' : ''}
+            </span>
           </div>
-          <span className="text-xs text-slate-400">
-            {exclusions.length} trusted path{exclusions.length !== 1 ? 's' : ''}
-          </span>
-        </div>
 
-        <FeatureInfo
-          tone="slate"
-          className="mb-3"
-          why="Developers and power users often compile test scripts or run trusted tools that shouldn't be slowed down or flagged during builds."
-          how="Any folder added to this allow-list is skipped by the real-time scanner while keeping the rest of your system protected."
-        />
+          <FeatureInfo
+            tone="slate"
+            why="Developers and power users often compile test tools that shouldn't be slowed down during builds."
+            how="Only the specific folders listed here are skipped while the rest of your device stays protected."
+          />
 
-        <div className="defender-card p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row gap-2">
-            <div className="relative flex-1">
-              <input
-                type="text"
-                value={newExclusionPath}
-                onChange={(e) => setNewExclusionPath(e.target.value)}
-                placeholder="e.g. C:\Users\YourUser\Projects or C:\MyTrustedApps"
-                className="w-full bg-[#0B0F17] border border-[#1F2937] rounded-lg px-3 py-2 text-xs text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500/50"
-              />
+          <div className="defender-card p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={newExclusionPath}
+                  onChange={(e) => setNewExclusionPath(e.target.value)}
+                  placeholder="e.g. C:\Users\YourUser\Projects or C:\MyTrustedApps"
+                  className="w-full bg-[#0B101A] border border-white/10 rounded-xl px-3.5 py-2 text-xs text-slate-200 placeholder-slate-500 font-mono focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={handleAddExclusion}
+                disabled={loadingExclusions || !newExclusionPath.trim()}
+                className="px-4 py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Trusted Folder</span>
+              </button>
             </div>
-            <button
-              onClick={handleAddExclusion}
-              disabled={loadingExclusions || !newExclusionPath.trim()}
-              className="px-4 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Trusted Folder</span>
-            </button>
-          </div>
 
-          {exclusions.length === 0 ? (
-            <p className="text-xs text-slate-500 italic">No custom exclusions configured. All folders are protected.</p>
-          ) : (
-            <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-              {exclusions.map((path, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-between p-2.5 rounded-lg bg-[#0B0F17]/80 border border-[#1F2937] text-xs font-mono text-slate-300"
-                >
-                  <div className="flex items-center gap-2 truncate pr-2">
-                    <FolderCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="truncate">{path}</span>
-                  </div>
-                  <button
-                    onClick={() => handleRemoveExclusion(path)}
-                    disabled={loadingExclusions}
-                    className="text-slate-500 hover:text-red-400 transition-colors p-1 shrink-0"
-                    title="Remove trusted exclusion"
+            {exclusions.length === 0 ? (
+              <p className="text-xs text-slate-400 py-3 text-center">No trusted exclusions configured. All folders are scanned.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                {exclusions.map((path, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between p-2.5 rounded-xl bg-[#0B0F17]/80 border border-white/[0.07] text-xs font-mono text-slate-300"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
+                    <div className="flex items-center gap-2 truncate pr-2">
+                      <FolderCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                      <span className="truncate">{path}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveExclusion(path)}
+                      disabled={loadingExclusions}
+                      className="text-slate-500 hover:text-red-400 transition-colors p-1 shrink-0"
+                      title="Remove trusted exclusion"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-
-      {/* Section 5: Safe Demo Presentation Trigger (Discreet Footer Link) */}
-      <div className="pt-4 border-t border-[#1F2937]/70 flex items-center justify-between text-xs text-slate-400">
-        <span>Need to demonstrate protection live?</span>
-        <button
-          onClick={() => setIsDemoOpen(true)}
-          className="px-3 py-1.5 rounded-lg bg-[#182232] hover:bg-[#222E42] text-amber-300 border border-amber-500/30 flex items-center gap-2 transition-colors font-medium text-xs"
-        >
-          <Zap className="w-3.5 h-3.5 text-amber-400" />
-          <span>Test Protection (Safe Demo)</span>
-        </button>
-      </div>
+      )}
 
       {/* Safe Demo Modal */}
       <SafeDemoModal

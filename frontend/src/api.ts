@@ -727,8 +727,27 @@ export const api = {
     return handleResponse<import('./types').DeceptionGridStatus>(res);
   },
 
-  simulateDeceptionBreach: async (): Promise<import('./types').SimulateDeceptionResult> => {
-    const res = await fetch(`${BASE_URL}/api/deception/simulate-breach`, { method: 'POST' });
+  addDeceptionWatchFolder: async (path: string): Promise<import('./types').DeceptionGridStatus> => {
+    const res = await fetch(`${BASE_URL}/api/deception/watch-folder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+    return handleResponse<import('./types').DeceptionGridStatus>(res);
+  },
+
+  removeDeceptionWatchFolder: async (path: string): Promise<import('./types').DeceptionGridStatus> => {
+    const res = await fetch(`${BASE_URL}/api/deception/unwatch-folder`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }),
+    });
+    return handleResponse<import('./types').DeceptionGridStatus>(res);
+  },
+
+  simulateDeceptionBreach: async (trapName?: string): Promise<import('./types').SimulateDeceptionResult> => {
+    const query = trapName ? `?trap_name=${encodeURIComponent(trapName)}` : '';
+    const res = await fetch(`${BASE_URL}/api/deception/simulate-breach${query}`, { method: 'POST' });
     return handleResponse<import('./types').SimulateDeceptionResult>(res);
   },
 

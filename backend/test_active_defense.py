@@ -272,7 +272,43 @@ class TestWindowsActiveDefense(unittest.TestCase):
 
         sig_res = client.get("/api/security/signature-audit")
         self.assertEqual(sig_res.status_code, 200)
-        self.assertIn("checked_count", sig_res.json())
+        sig_json = sig_res.json()
+        self.assertIn("checked_count", sig_json)
+        if sig_json["checked_count"] > 0:
+            self.assertGreater(
+                sig_json["signed_valid_count"] + sig_json["unsigned_or_risky_count"],
+                0,
+                "Running signature audit must classify apps into signed or unsigned/risky.",
+            )
+
+        # Real filesystem honeycomb test on a temporary watched folder
+        import tempfile, shutil
+        temp_trap_dir = tempfile.mkdtemp(prefix="sg_honey_real_")
+        try:
+            watch_res = client.post("/api/deception/watch-folder", json={"path": temp_trap_dir})
+            self.assertEqual(watch_res.status_code, 200)
+            target_file = os.path.join(temp_trap_dir, "aws_prod_master_keys.env")
+            self.assertTrue(os.path.exists(target_file))
+
+            # Simulate real external edit (without using simulate-breach)
+            with open(target_file, "w", encoding="utf-8") as f:
+                f.write("REAL_EXTERNAL_RANSOMWARE_EDIT_TEST\n")
+
+            st_res = client.get("/api/deception/status")
+            self.assertEqual(st_res.status_code, 200)
+            st_json = st_res.json()
+            self.assertTrue(st_json["armed"])
+            latest = st_json["breaches"][0]
+            self.assertEqual(latest["trap_name"], "aws_prod_master_keys.env")
+            self.assertIn("target_path", latest)
+            self.assertIn("action_attempted", latest)
+            self.assertIn("action_taken", latest)
+            self.assertFalse(latest["is_simulation"])
+
+            unwatch_res = client.post("/api/deception/unwatch-folder", json={"path": temp_trap_dir})
+            self.assertEqual(unwatch_res.status_code, 200)
+        finally:
+            shutil.rmtree(temp_trap_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

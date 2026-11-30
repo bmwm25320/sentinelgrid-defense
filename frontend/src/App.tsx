@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { SidebarNav } from './components/SidebarNav';
 import { HomeView } from './components/HomeView';
 import { ThreatsView } from './components/ThreatsView';
@@ -12,11 +12,23 @@ import { AdminAuditView } from './components/AdminAuditView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SettingsModal } from './components/SettingsModal';
 import { GeminiBackgroundCopilot } from './components/GeminiBackgroundCopilot';
+import { UiFeedbackProvider } from './components/UiFeedback';
 import { api } from './api';
 import { auth, fbSignOut } from './firebase';
 import type { Telemetry, AlertItem, QuarantineItem, ShieldConfig, DeviceAudit, SmartScanState, AuthUser } from './types';
-import { WifiOff, Smartphone, LogOut, Download, ShieldCheck } from 'lucide-react';
+import { WifiOff, Smartphone, LogOut, Download, ShieldCheck, ChevronDown, Laptop } from 'lucide-react';
 import { SentinelDeviceGuard, isAndroidNativeApp } from './plugins/sentinelDeviceGuard';
+
+const TAB_TITLES: Record<string, { title: string; subtitle: string }> = {
+  home: { title: 'Security Overview', subtitle: 'Your device protection at a glance' },
+  threats: { title: 'Virus & Threat Protection', subtitle: 'Scans, real-time shields, and quarantined files' },
+  network: { title: 'Firewall & Network Protection', subtitle: 'Safe links, banking mode, and active connections' },
+  device: { title: 'Device Health & Speed', subtitle: 'Memory booster, cleanup, updates, and startup apps' },
+  vault: { title: 'Encrypted Password Vault', subtitle: 'Local AES-256 credentials and leak checker' },
+  deception: { title: 'Bait Traps & App Trust', subtitle: 'Early ransomware traps and publisher verification' },
+  assistant: { title: 'AI Security Assistant', subtitle: 'Ask questions and run security checks in plain English' },
+  admin_audit: { title: 'Admin Central Audit Center', subtitle: 'Organization sign-in logs and PIN reset approvals' },
+};
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => {
@@ -28,10 +40,12 @@ export default function App() {
     }
   });
 
-  // Dedicated Vault PIN for the active session (set during login or inside vault)
   const [sessionVaultPin, setSessionVaultPin] = useState<string>('');
-
   const [activeTab, setActiveTab] = useState<string>('home');
+  const [threatsSubTab, setThreatsSubTab] = useState<'scans' | 'quarantine' | 'devices' | 'exclusions'>('scans');
+  const [networkSubTab, setNetworkSubTab] = useState<'overview' | 'links' | 'firewall'>('overview');
+  const [deviceSubTab, setDeviceSubTab] = useState<'speed' | 'cleanup' | 'startup' | 'defense'>('speed');
+
   const [telemetry, setTelemetry] = useState<Telemetry | null>(null);
   const [audit, setAudit] = useState<DeviceAudit | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
@@ -44,9 +58,50 @@ export default function App() {
   });
   const [connected, setConnected] = useState<boolean>(true);
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [isDownloadsOpen, setIsDownloadsOpen] = useState<boolean>(false);
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanState, setScanState] = useState<SmartScanState | null>(null);
+  const [lastScanTime, setLastScanTime] = useState<string>(() => {
+    return localStorage.getItem('sentinelgrid_last_scan') || 'Not run this session';
+  });
+
+  const downloadsRef = useRef<HTMLDivElement>(null);
   const isAndroidApp = isAndroidNativeApp();
+
+  const navigateTo = useCallback((tab: string, subTab?: string) => {
+    setActiveTab(tab);
+    if (tab === 'threats' && subTab && ['scans', 'quarantine', 'devices', 'exclusions'].includes(subTab)) {
+      setThreatsSubTab(subTab as 'scans' | 'quarantine' | 'devices' | 'exclusions');
+    } else if (tab === 'network' && subTab && ['overview', 'links', 'firewall'].includes(subTab)) {
+      setNetworkSubTab(subTab as 'overview' | 'links' | 'firewall');
+    } else if (tab === 'device' && subTab && ['speed', 'cleanup', 'startup', 'defense'].includes(subTab)) {
+      setDeviceSubTab(subTab as 'speed' | 'cleanup' | 'startup' | 'defense');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isDownloadsOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (downloadsRef.current && !downloadsRef.current.contains(e.target as Node)) {
+        setIsDownloadsOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsDownloadsOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [isDownloadsOpen]);
+
+  const recordScanFinished = useCallback(() => {
+    const label = `Today, ${new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`;
+    setLastScanTime(label);
+    localStorage.setItem('sentinelgrid_last_scan', label);
+  }, []);
 
   const loadAndroidNativeState = useCallback(async () => {
     try {
@@ -114,7 +169,6 @@ export default function App() {
     setCurrentUser(null);
   };
 
-  // Read Gemini API Key from localStorage or .env
   const [apiKey, setApiKey] = useState<string>(() => {
     return localStorage.getItem('sentinelgrid_gemini_api_key') || import.meta.env.VITE_GEMINI_API_KEY || '';
   });
@@ -155,13 +209,15 @@ export default function App() {
         ]);
         const ramTotalGb = Number((hw.memoryTotalMb / 1024).toFixed(1));
         const ramUsedGb = Number((hw.memoryUsedMb / 1024).toFixed(1));
-        const diskPercent = hw.diskTotalGb > 0
-          ? Math.round(((hw.diskTotalGb - hw.diskFreeGb) / hw.diskTotalGb) * 100)
-          : 50;
+        const diskPercent =
+          hw.diskTotalGb > 0
+            ? Math.round(((hw.diskTotalGb - hw.diskFreeGb) / hw.diskTotalGb) * 100)
+            : 50;
         setAudit({
           timestamp: new Date().toISOString(),
           security_score: scan.securityScore,
-          security_rating: scan.securityScore >= 85 ? 'EXCELLENT' : scan.securityScore >= 65 ? 'GOOD' : 'VULNERABLE',
+          security_rating:
+            scan.securityScore >= 85 ? 'EXCELLENT' : scan.securityScore >= 65 ? 'GOOD' : 'VULNERABLE',
           system: {
             hostname: `${hw.manufacturer} ${hw.model}`,
             os_name: `Android ${hw.androidVersion}`,
@@ -193,24 +249,28 @@ export default function App() {
           },
           vulnerabilities: [
             ...(scan.highRiskCount > 0
-              ? [{
-                  id: 'android_high_risk_apps',
-                  title: `${scan.highRiskCount} High-Risk or Trojan APK(s) Detected`,
-                  category: 'APK Security',
-                  severity: 'HIGH',
-                  description: `${scan.sideloadedCount} sideloaded package(s) and ${scan.stalkerwareSuspects} stalkerware suspect(s) found.`,
-                  remediation: 'Review flagged apps in Virus & Threat Protection.',
-                }]
+              ? [
+                  {
+                    id: 'android_high_risk_apps',
+                    title: `${scan.highRiskCount} High-Risk or Trojan APK(s) Detected`,
+                    category: 'APK Security',
+                    severity: 'HIGH',
+                    description: `${scan.sideloadedCount} sideloaded package(s) and ${scan.stalkerwareSuspects} stalkerware suspect(s) found.`,
+                    remediation: 'Review flagged apps in Virus & Threat Protection.',
+                  },
+                ]
               : []),
             ...(wifi.captivePortalDetected
-              ? [{
-                  id: 'android_captive_portal',
-                  title: 'Public Wi-Fi Captive Portal Active',
-                  category: 'Network',
-                  severity: 'MEDIUM',
-                  description: wifi.advice,
-                  remediation: 'Enable VPN before banking on this network.',
-                }]
+              ? [
+                  {
+                    id: 'android_captive_portal',
+                    title: 'Public Wi-Fi Captive Portal Active',
+                    category: 'Network',
+                    severity: 'MEDIUM',
+                    description: wifi.advice,
+                    remediation: 'Enable VPN before banking on this network.',
+                  },
+                ]
               : []),
           ],
           canary_shield: {
@@ -238,11 +298,22 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser) return;
-    fetchAllData();
-    fetchAuditAndConfig();
-    const pollInterval = setInterval(fetchAllData, 3000);
-    const auditInterval = setInterval(fetchAuditAndConfig, 30000);
+    let active = true;
+    const init = async () => {
+      if (!active) return;
+      await Promise.all([fetchAllData(), fetchAuditAndConfig()]);
+    };
+    init();
+
+    const pollInterval = setInterval(() => {
+      if (!document.hidden) fetchAllData();
+    }, 3500);
+    const auditInterval = setInterval(() => {
+      if (!document.hidden) fetchAuditAndConfig();
+    }, 30000);
+
     return () => {
+      active = false;
       clearInterval(pollInterval);
       clearInterval(auditInterval);
     };
@@ -253,8 +324,8 @@ export default function App() {
     setScanState({
       status: 'SCANNING',
       scan_type: 'QUICK',
-      stage: 'Scanning running processes and downloads...',
-      progress: 25,
+      stage: 'Checking running programs and recent downloads...',
+      progress: 30,
       current_target: 'Memory & Downloads',
       items_scanned: 180,
       threats_detected: [],
@@ -277,37 +348,42 @@ export default function App() {
         setScanState({
           status: 'COMPLETED',
           scan_type: 'QUICK',
-          stage: `Scanned ${apkRes.userAppsCount} installed APKs, Wi-Fi & Safe Messaging (${notifRes.alerts.length} phishing alerts)`,
+          stage: `Checked ${apkRes.userAppsCount} installed apps, Wi-Fi & Safe Messaging (${notifRes.alerts.length} phishing alerts)`,
           progress: 100,
           current_target: `Score ${apkRes.securityScore}/100 · ${wifiRes.transport}`,
           items_scanned: apkRes.totalPackagesChecked,
           threats_detected: threats,
-          vulnerabilities_detected: apkRes.sideloadedCount > 0
-            ? [{
-                id: 'android_sideload_warn',
-                title: `${apkRes.sideloadedCount} Sideloaded APK(s) Found`,
-                category: 'APK Source',
-                severity: 'MEDIUM',
-                description: 'Packages installed from outside Google Play Store.',
-                remediation: 'Verify installer trust under Threats tab.',
-              }]
-            : [],
+          vulnerabilities_detected:
+            apkRes.sideloadedCount > 0
+              ? [
+                  {
+                    id: 'android_sideload_warn',
+                    title: `${apkRes.sideloadedCount} Sideloaded APK(s) Found`,
+                    category: 'APK Source',
+                    severity: 'MEDIUM',
+                    description: 'Apps installed from outside Google Play Store.',
+                    remediation: 'Review installer trust under Threats.',
+                  },
+                ]
+              : [],
           started_at: new Date().toISOString(),
           finished_at: new Date().toISOString(),
           duration_seconds: 1,
         });
+        recordScanFinished();
         await fetchAuditAndConfig();
         return;
       }
       const res = await api.runSmartScan();
       setScanState(res);
+      recordScanFinished();
       await fetchAllData();
     } catch (e: any) {
       console.error('Scan failed:', e);
     } finally {
       setTimeout(() => {
         setIsScanning(false);
-      }, 1200);
+      }, 1000);
     }
   };
 
@@ -316,9 +392,9 @@ export default function App() {
     setScanState({
       status: 'SCANNING',
       scan_type: 'FULL',
-      stage: 'Deep maximum-security sweep across memory, file entropy, and network ports...',
-      progress: 15,
-      current_target: 'System Files & Registry',
+      stage: 'Running deep system check across memory, files, and network ports...',
+      progress: 20,
+      current_target: 'System Files & Startup',
       items_scanned: 420,
       threats_detected: [],
       vulnerabilities_detected: [],
@@ -337,7 +413,7 @@ export default function App() {
         setScanState({
           status: 'COMPLETED',
           scan_type: 'FULL',
-          stage: `Deep Android Audit: ${apkRes.totalPackagesChecked} packages, Wi-Fi (${wifiRes.transport}), App Lock (${lockRes.lockedPackages.length} protected)`,
+          stage: `Deep Phone Check: ${apkRes.totalPackagesChecked} apps, Wi-Fi (${wifiRes.transport}), App Lock (${lockRes.lockedPackages.length} locked)`,
           progress: 100,
           current_target: `Health Score ${apkRes.securityScore}/100`,
           items_scanned: apkRes.totalPackagesChecked,
@@ -347,18 +423,20 @@ export default function App() {
           finished_at: new Date().toISOString(),
           duration_seconds: 2,
         });
+        recordScanFinished();
         await fetchAuditAndConfig();
         return;
       }
       const res = await api.runSmartScan();
       setScanState(res);
+      recordScanFinished();
       await fetchAllData();
     } catch (e: any) {
       console.error('Full scan failed:', e);
     } finally {
       setTimeout(() => {
         setIsScanning(false);
-      }, 1500);
+      }, 1200);
     }
   };
 
@@ -367,220 +445,275 @@ export default function App() {
     setScanState(null);
   };
 
-  // If user is not signed in, show AuthGate (Account Login + Dedicated Vault PIN Step)
   if (!currentUser) {
     return (
-      <AuthGate
-        onLoginSuccess={(u, pin) => {
-          setCurrentUser(u);
-          if (pin) setSessionVaultPin(pin);
-        }}
-      />
+      <UiFeedbackProvider>
+        <AuthGate
+          onLoginSuccess={(u, pin) => {
+            setCurrentUser(u);
+            if (pin) setSessionVaultPin(pin);
+          }}
+        />
+      </UiFeedbackProvider>
     );
   }
 
+  const headerMeta = TAB_TITLES[activeTab] || TAB_TITLES.home;
+
   return (
-    <div className="flex h-screen w-screen bg-[#0B0F17] text-slate-100 overflow-hidden font-sans select-none antialiased">
-      {/* Left Navigation Sidebar */}
-      <SidebarNav
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        audit={audit}
-        alerts={alerts}
-        quarantineCount={quarantine.length}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        currentUser={currentUser}
-      />
+    <UiFeedbackProvider>
+      <div className="flex h-screen w-screen bg-[#0B0F17] text-slate-100 overflow-hidden font-sans antialiased">
+        {/* Left Navigation Sidebar */}
+        <SidebarNav
+          activeTab={activeTab}
+          setActiveTab={(tab) => navigateTo(tab)}
+          audit={audit}
+          alerts={alerts}
+          quarantineCount={quarantine.length}
+          onOpenSettings={() => setIsSettingsOpen(true)}
+          currentUser={currentUser}
+          connected={connected}
+        />
 
-      {/* Main Content Viewport */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0B0F17]">
-        {/* Top Minimal Suite Status Bar */}
-        <header className="h-14 border-b border-[#1F2937]/70 px-4 sm:px-8 flex items-center justify-between shrink-0 bg-[#0B0F17]/90 backdrop-blur-md z-10">
-          <div className="flex items-center gap-3">
-            <h2 className="text-sm font-semibold text-white capitalize tracking-tight">
-              {activeTab === 'home' && 'Security at a Glance'}
-              {activeTab === 'threats' && 'Virus & Threat Protection'}
-              {activeTab === 'network' && 'Firewall & Network Protection'}
-              {activeTab === 'device' && 'Device Health & Performance'}
-              {activeTab === 'vault' && 'Encrypted Password Vault'}
-              {activeTab === 'deception' && 'Cyber Deception & Zero-Trust Forensics'}
-              {activeTab === 'assistant' && 'AI Security Assistant'}
-              {activeTab === 'admin_audit' && 'Admin Central Audit Center'}
-            </h2>
-          </div>
+        {/* Main Content Viewport */}
+        <div className="flex-1 flex flex-col h-full overflow-hidden bg-[#0B0F17]">
+          {/* Top Minimal Suite Status Bar */}
+          <header className="h-14 border-b border-white/[0.07] px-4 sm:px-8 flex items-center justify-between shrink-0 bg-[#0B0F17]/90 backdrop-blur-md z-20 select-none">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-white tracking-tight truncate">
+                {headerMeta.title}
+              </h2>
+              <p className="hidden sm:block text-[11px] text-slate-400 truncate">
+                {headerMeta.subtitle}
+              </p>
+            </div>
 
-          <div className="flex items-center gap-2 sm:gap-3">
-            {!isAndroidApp ? (
-              <>
-                {/* Download Windows Installer Button */}
-                <a
-                  href={api.getWindowsSetupUrl()}
-                  download="SentinelGrid_Setup_v1.0.exe"
-                  className="px-3 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
-                  title="Download Windows Setup Wizard (.EXE)"
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {!isAndroidApp ? (
+                <div className="relative" ref={downloadsRef}>
+                  <button
+                    type="button"
+                    onClick={() => setIsDownloadsOpen((prev) => !prev)}
+                    className="px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 border border-white/10 text-xs font-medium flex items-center gap-1.5 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span className="hidden sm:inline">Get Apps</span>
+                    <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${isDownloadsOpen ? 'rotate-180' : ''}`} />
+                  </button>
+
+                  {isDownloadsOpen && (
+                    <div className="absolute right-0 mt-2 w-64 rounded-2xl bg-[#121927] border border-white/10 shadow-2xl p-2 space-y-1 z-50 animate-scale-in">
+                      <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                        Install SentinelGrid On
+                      </div>
+                      <a
+                        href={api.getWindowsSetupUrl()}
+                        download="SentinelGrid_Setup_v1.0.exe"
+                        onClick={() => setIsDownloadsOpen(false)}
+                        className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-white/[0.05] transition-colors"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                          <Laptop className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white">Windows Installer</div>
+                          <div className="text-[11px] text-slate-400">Desktop setup (.EXE)</div>
+                        </div>
+                      </a>
+                      <a
+                        href={api.getAndroidApkUrl()}
+                        download="SentinelGrid_Defense_v1.0.apk"
+                        onClick={() => setIsDownloadsOpen(false)}
+                        className="flex items-center gap-3 p-2.5 rounded-xl hover:bg-white/[0.05] transition-colors"
+                      >
+                        <div className="w-8 h-8 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+                          <Smartphone className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-white">Android Mobile App</div>
+                          <div className="text-[11px] text-slate-400">Direct phone package (.APK)</div>
+                        </div>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Android Guard</span>
+                </div>
+              )}
+
+              {/* Live Connection Status */}
+              {connected ? (
+                <div
+                  className="hidden md:flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300"
+                  title="Local protection engine is connected and monitoring"
                 >
-                  <Download className="w-3.5 h-3.5 text-cyan-400" />
-                  <span className="hidden sm:inline">Windows Installer (.EXE)</span>
-                </a>
-
-                {/* Direct Mobile APK Download Link (zero popups/questions) */}
-                <a
-                  href={api.getAndroidApkUrl()}
-                  download="SentinelGrid_Defense_v1.0.apk"
-                  className="px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-xs font-medium flex items-center gap-1.5 transition-colors shadow-sm"
-                  title="Download Android APK directly"
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="font-medium">Protection Active</span>
+                </div>
+              ) : (
+                <div
+                  className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-300"
+                  title="Waiting for local security backend — some PC controls run in standalone mode"
                 >
-                  <Smartphone className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden sm:inline">Get Mobile App (.APK)</span>
-                </a>
-              </>
-            ) : (
-              <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-semibold text-emerald-300">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Android Native Guard</span>
-              </div>
-            )}
+                  <WifiOff className="w-3.5 h-3.5" />
+                  <span>Offline Mode</span>
+                </div>
+              )}
 
-            {/* Live Connection Status */}
-            {connected ? (
-              <div className="hidden md:flex items-center gap-2 text-xs text-slate-300">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                <span className="font-medium">Protection Active</span>
-              </div>
-            ) : (
-              <div className="hidden md:flex items-center gap-2 text-xs text-amber-400">
-                <WifiOff className="w-3.5 h-3.5" />
-                <span>Reconnecting...</span>
-              </div>
-            )}
-
-            {/* User Profile & Sign Out */}
-            <div className="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-[#1F2937]/80">
-              <div className="flex items-center gap-2">
-                {currentUser.photoURL ? (
-                  <img
-                    src={currentUser.photoURL}
-                    alt={currentUser.displayName || 'User'}
-                    className="w-7 h-7 rounded-full object-cover border border-emerald-500/40"
-                  />
-                ) : (
-                  <div className="w-7 h-7 rounded-full bg-[#182335] border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-xs font-bold">
-                    {(currentUser.displayName || currentUser.email || 'U').charAt(0).toUpperCase()}
-                  </div>
-                )}
-                <div className="hidden lg:block text-left text-xs">
-                  <div className="font-semibold text-white truncate max-w-[120px]">
-                    {currentUser.displayName || 'Security Operator'}
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate max-w-[120px]">
-                    {currentUser.email || 'Stage Mode'}
+              {/* User Profile & Sign Out */}
+              <div className="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-white/[0.08]">
+                <div className="flex items-center gap-2">
+                  {currentUser.photoURL ? (
+                    <img
+                      src={currentUser.photoURL}
+                      alt={currentUser.displayName || 'User'}
+                      className="w-7 h-7 rounded-full object-cover border border-emerald-500/40"
+                    />
+                  ) : (
+                    <div className="w-7 h-7 rounded-full bg-[#182335] border border-emerald-500/30 flex items-center justify-center text-emerald-400 text-xs font-bold">
+                      {(currentUser.displayName || currentUser.email || 'U').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+                  <div className="hidden lg:block text-left text-xs">
+                    <div className="font-semibold text-white truncate max-w-[120px]">
+                      {currentUser.displayName || 'Security Operator'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 truncate max-w-[120px]">
+                      {currentUser.email || 'Demo Session'}
+                    </div>
                   </div>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
+                  title="Sign Out"
+                >
+                  <LogOut className="w-4 h-4" />
+                </button>
               </div>
-
-              <button
-                onClick={handleSignOut}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-red-400 hover:bg-red-500/10 transition-colors"
-                title="Sign Out"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
             </div>
-          </div>
-        </header>
+          </header>
 
-        {/* Scrollable Page Body */}
-        <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-8 space-y-6">
-          <div className="max-w-6xl mx-auto w-full">
-            {activeTab === 'home' && (
-              <HomeView
-                onStartQuickScan={handleStartQuickScan}
-                isScanning={isScanning}
-                onNavigateTab={setActiveTab}
-                audit={audit}
-                alerts={alerts}
-                quarantine={quarantine}
-              />
-            )}
+          {/* Scrollable Page Body */}
+          <main className="flex-1 overflow-y-auto p-4 pb-24 md:p-8 select-text">
+            <div key={activeTab} className="max-w-6xl mx-auto w-full animate-fade-in space-y-6">
+              {activeTab === 'home' && (
+                <HomeView
+                  onStartQuickScan={handleStartQuickScan}
+                  isScanning={isScanning}
+                  onNavigateTab={navigateTo}
+                  audit={audit}
+                  alerts={alerts}
+                  quarantine={quarantine}
+                  telemetry={telemetry}
+                  config={config}
+                  lastScanTime={lastScanTime}
+                />
+              )}
 
-            {activeTab === 'threats' && (
-              <ThreatsView
-                config={config}
-                onConfigChange={setConfig}
-                alerts={alerts}
-                quarantine={quarantine}
-                onDataUpdated={fetchAllData}
-                isScanning={isScanning}
-                scanState={scanState}
-                onStartQuickScan={handleStartQuickScan}
-                onStartFullScan={handleStartFullScan}
-                onCancelScan={handleCancelScan}
-              />
-            )}
+              {activeTab === 'threats' && (
+                <ErrorBoundary fallbackTitle="Threat Protection View Recovered" onReset={() => navigateTo('home')}>
+                  <ThreatsView
+                    config={config}
+                    onConfigChange={setConfig}
+                    alerts={alerts}
+                    quarantine={quarantine}
+                    onDataUpdated={fetchAllData}
+                    isScanning={isScanning}
+                    scanState={scanState}
+                    onStartQuickScan={handleStartQuickScan}
+                    onStartFullScan={handleStartFullScan}
+                    onCancelScan={handleCancelScan}
+                    sectionTab={threatsSubTab}
+                    onSectionTabChange={setThreatsSubTab}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'network' && (
-              <NetworkView
-                audit={audit}
-                config={config}
-                onConfigChange={setConfig}
-              />
-            )}
+              {activeTab === 'network' && (
+                <ErrorBoundary fallbackTitle="Network View Recovered" onReset={() => navigateTo('home')}>
+                  <NetworkView
+                    audit={audit}
+                    config={config}
+                    onConfigChange={setConfig}
+                    sectionTab={networkSubTab}
+                    onSectionTabChange={setNetworkSubTab}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'device' && (
-              <DeviceHealthView
-                audit={audit}
-                telemetry={telemetry}
-                onRefreshData={fetchAllData}
-              />
-            )}
+              {activeTab === 'device' && (
+                <ErrorBoundary fallbackTitle="Device Health View Recovered" onReset={() => navigateTo('home')}>
+                  <DeviceHealthView
+                    audit={audit}
+                    telemetry={telemetry}
+                    onRefreshData={fetchAllData}
+                    sectionTab={deviceSubTab}
+                    onSectionTabChange={setDeviceSubTab}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'vault' && (
-              <PasswordVaultView user={currentUser} initialPin={sessionVaultPin} />
-            )}
+              {activeTab === 'vault' && (
+                <ErrorBoundary fallbackTitle="Password Vault Recovered" onReset={() => navigateTo('home')}>
+                  <PasswordVaultView user={currentUser} initialPin={sessionVaultPin} />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'deception' && (
-              <DeceptionForensicsView onDataUpdated={fetchAllData} />
-            )}
+              {activeTab === 'deception' && (
+                <ErrorBoundary fallbackTitle="Bait Traps View Recovered" onReset={() => navigateTo('home')}>
+                  <DeceptionForensicsView onDataUpdated={fetchAllData} />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'assistant' && (
-              <AssistantView
-                audit={audit}
-                alerts={alerts}
-                apiKey={apiKey}
-                onUpdateApiKey={handleUpdateApiKey}
-                onStartQuickScan={handleStartQuickScan}
-                onNavigateTab={setActiveTab}
-              />
-            )}
+              {activeTab === 'assistant' && (
+                <ErrorBoundary fallbackTitle="AI Assistant Recovered" onReset={() => navigateTo('home')}>
+                  <AssistantView
+                    audit={audit}
+                    alerts={alerts}
+                    apiKey={apiKey}
+                    onUpdateApiKey={handleUpdateApiKey}
+                    onStartQuickScan={handleStartQuickScan}
+                    onNavigateTab={(tab) => navigateTo(tab)}
+                  />
+                </ErrorBoundary>
+              )}
 
-            {activeTab === 'admin_audit' && (
-              <ErrorBoundary fallbackTitle="Admin Audit Center Notice" onReset={() => setActiveTab('dashboard')}>
-                <AdminAuditView user={currentUser} />
-              </ErrorBoundary>
-            )}
-          </div>
-        </main>
+              {activeTab === 'admin_audit' && (
+                <ErrorBoundary fallbackTitle="Admin Audit Center Notice" onReset={() => navigateTo('home')}>
+                  <AdminAuditView user={currentUser} />
+                </ErrorBoundary>
+              )}
+            </div>
+          </main>
+        </div>
+
+        {/* Global Settings & API Key Modal */}
+        <SettingsModal
+          key={isSettingsOpen ? 'settings-open' : 'settings-closed'}
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          apiKey={apiKey}
+          onSaveApiKey={handleUpdateApiKey}
+          audit={audit}
+          onRefreshData={fetchAllData}
+        />
+
+        {/* Always-On Background Gemini Co-Pilot */}
+        <GeminiBackgroundCopilot
+          audit={audit}
+          alerts={alerts}
+          apiKey={apiKey}
+          onNavigateTab={(tab) => navigateTo(tab)}
+          onStartQuickScan={handleStartQuickScan}
+          onDataUpdated={fetchAllData}
+        />
       </div>
-
-      {/* Global Settings & API Key Modal */}
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        onClose={() => setIsSettingsOpen(false)}
-        apiKey={apiKey}
-        onSaveApiKey={handleUpdateApiKey}
-        audit={audit}
-        onRefreshData={fetchAllData}
-      />
-
-      {/* Always-On Background Gemini Co-Pilot (Accessible from every tab & Ctrl+Shift+G) */}
-      <GeminiBackgroundCopilot
-        audit={audit}
-        alerts={alerts}
-        apiKey={apiKey}
-        onNavigateTab={setActiveTab}
-        onStartQuickScan={handleStartQuickScan}
-        onDataUpdated={fetchAllData}
-      />
-    </div>
+    </UiFeedbackProvider>
   );
 }

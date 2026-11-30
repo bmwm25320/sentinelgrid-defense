@@ -3122,9 +3122,27 @@ def deploy_deception_traps():
     log_event("SUCCESS", "DECEPTION", f"HoneyToken Deception Grid verified ({res['intact_count']}/{res['traps_count']} armed).")
     return res
 
+@app.post("/api/deception/watch-folder")
+def add_deception_watch_folder(payload: ExclusionRequest):
+    try:
+        res = deception_grid.add_watched_trap_folder(payload.path)
+        log_event("SUCCESS", "DECEPTION", f"Honeycomb traps planted & watched in: {payload.path}")
+        return res
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+@app.post("/api/deception/unwatch-folder")
+def remove_deception_watch_folder(payload: ExclusionRequest):
+    try:
+        res = deception_grid.remove_watched_trap_folder(payload.path)
+        log_event("INFO", "DECEPTION", f"Removed custom honeycomb trap folder: {payload.path}")
+        return res
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
 @app.post("/api/deception/simulate-breach")
-def simulate_deception_trap_breach():
-    res = deception_grid.simulate_honeytoken_breach()
+def simulate_deception_trap_breach(trap_name: Optional[str] = None):
+    res = deception_grid.simulate_honeytoken_breach(trap_name or "aws_prod_master_keys.env")
     _on_honeytoken_breach({
         "trap_name": res["trap_name"],
         "event_type": "SIMULATED_TAMPER_AND_EXFIL",

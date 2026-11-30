@@ -22,6 +22,7 @@ import {
 import type { AuthUser, LoginAuditLog, AuditStats, VaultPinResetRequest } from '../types';
 import { api } from '../api';
 import { FeatureInfo } from './FeatureInfo';
+import { useUiFeedback } from './UiFeedback';
 import { fetchAuditLogs, ADMIN_EMAIL, subscribeToAllPinResetRequests, approveVaultPinReset } from '../firebase';
 
 interface AdminAuditViewProps {
@@ -29,6 +30,7 @@ interface AdminAuditViewProps {
 }
 
 export const AdminAuditView: React.FC<AdminAuditViewProps> = ({ user }) => {
+  const { toast } = useUiFeedback();
   const isAdmin = Boolean(user?.email && user.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
 
   const [logs, setLogs] = useState<LoginAuditLog[]>([]);
@@ -124,7 +126,7 @@ export const AdminAuditView: React.FC<AdminAuditViewProps> = ({ user }) => {
       setApproveSuccessMsg(`Approved PIN reset for ${req.email}`);
       setTimeout(() => setApproveSuccessMsg(null), 4000);
     } catch (err: any) {
-      alert(`Approval failed: ${err.message}`);
+      toast({ title: 'Approval Failed', message: err.message, variant: 'error' });
     } finally {
       setApprovingId(null);
     }

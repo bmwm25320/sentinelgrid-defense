@@ -34,6 +34,35 @@ interface AssistantViewProps {
   onNavigateTab: (tab: string) => void;
 }
 
+const renderFormattedText = (text: string): React.ReactNode => {
+  const lines = text.split('\n');
+  return lines.map((line, lineIdx) => {
+    const parts = line.split(/(\*\*[^*]+\*\*|\*[^*]+\*)/g);
+    return (
+      <React.Fragment key={lineIdx}>
+        {parts.map((part, idx) => {
+          if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return (
+              <strong key={idx} className="font-semibold text-white">
+                {part.slice(2, -2)}
+              </strong>
+            );
+          }
+          if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+            return (
+              <em key={idx} className="italic text-slate-200">
+                {part.slice(1, -1)}
+              </em>
+            );
+          }
+          return <React.Fragment key={idx}>{part}</React.Fragment>;
+        })}
+        {lineIdx < lines.length - 1 && <br />}
+      </React.Fragment>
+    );
+  });
+};
+
 export const AssistantView: React.FC<AssistantViewProps> = ({
   audit,
   alerts,
@@ -258,7 +287,7 @@ ${JSON.stringify(deviceContext, null, 2)}`;
   };
 
   return (
-    <div className="h-[calc(100vh-6rem)] flex flex-col defender-card overflow-hidden">
+    <div className="h-[calc(100vh-9.5rem)] md:h-[calc(100vh-7.5rem)] flex flex-col defender-card overflow-hidden">
       {/* Assistant Header */}
       <div className="p-4 sm:p-5 border-b border-[#1F2937] flex items-center justify-between bg-[#101724]">
         <div className="flex items-center gap-3">
@@ -340,9 +369,9 @@ ${JSON.stringify(deviceContext, null, 2)}`;
                     : 'bg-[#182232] border border-[#2B384E] text-slate-200 rounded-tl-none shadow-sm'
                 }`}
               >
-                <div className="whitespace-pre-wrap flex items-start gap-2">
+                <div className="flex items-start gap-2 leading-relaxed">
                   {msg.sender === 'execution' && <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />}
-                  <span>{msg.text}</span>
+                  <span>{renderFormattedText(msg.text)}</span>
                 </div>
 
                 {/* Clickable Options Returned by Gemini */}
