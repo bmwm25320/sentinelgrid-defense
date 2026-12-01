@@ -1335,6 +1335,12 @@ def root():
         "status": "OPERATIONAL"
     }
 
+import mimetypes
+mimetypes.add_type("application/javascript", ".js")
+mimetypes.add_type("text/css", ".css")
+
+ui_window_state: Dict[str, int] = {"show_counter": 0}
+
 @app.get("/api/health")
 @app.get("/api/status")
 def get_api_status():
@@ -1345,6 +1351,15 @@ def get_api_status():
         "database_version": DATABASE_VERSION,
         "status": "OPERATIONAL"
     }
+
+@app.post("/api/ui/show")
+def summon_ui_window():
+    ui_window_state["show_counter"] = int(ui_window_state.get("show_counter", 0)) + 1
+    return {"status": "ok", "show_counter": ui_window_state["show_counter"]}
+
+@app.get("/api/ui/show-status")
+def get_ui_show_status():
+    return {"show_counter": int(ui_window_state.get("show_counter", 0))}
 
 @app.get("/api/telemetry")
 def get_telemetry():

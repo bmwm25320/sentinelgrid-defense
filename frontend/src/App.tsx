@@ -447,21 +447,24 @@ export default function App() {
 
   if (!currentUser) {
     return (
-      <UiFeedbackProvider>
-        <AuthGate
-          onLoginSuccess={(u, pin) => {
-            setCurrentUser(u);
-            if (pin) setSessionVaultPin(pin);
-          }}
-        />
-      </UiFeedbackProvider>
+      <ErrorBoundary fallbackTitle="Sign-In Screen Recovered">
+        <UiFeedbackProvider>
+          <AuthGate
+            onLoginSuccess={(u, pin) => {
+              setCurrentUser(u);
+              if (pin) setSessionVaultPin(pin);
+            }}
+          />
+        </UiFeedbackProvider>
+      </ErrorBoundary>
     );
   }
 
   const headerMeta = TAB_TITLES[activeTab] || TAB_TITLES.home;
 
   return (
-    <UiFeedbackProvider>
+    <ErrorBoundary fallbackTitle="SentinelGrid Workspace Recovered">
+      <UiFeedbackProvider>
       <div className="flex h-screen w-screen bg-[#0B0F17] text-slate-100 overflow-hidden font-sans antialiased">
         {/* Left Navigation Sidebar */}
         <SidebarNav
@@ -714,5 +717,6 @@ export default function App() {
         />
       </div>
     </UiFeedbackProvider>
+    </ErrorBoundary>
   );
 }

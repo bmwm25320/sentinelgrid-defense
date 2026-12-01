@@ -34,6 +34,50 @@ def log_debug(msg: str):
 
 log_debug(f"Module initialized. sys.executable={sys.executable}, argv={sys.argv}")
 
+# Prevent Edge WebView2 GPU compositing black-screen issues on Windows hybrid-GPU laptops
+os.environ.setdefault(
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+    "--disable-gpu-compositing --disable-gpu-sandbox",
+)
+
+def acquire_single_instance_mutex():
+    """Returns (mutex_handle, already_running_bool) using a Windows named Mutex."""
+    if os.name != "nt":
+        return None, False
+    try:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.CreateMutexW(None, False, "Local\\SentinelGridDefense_MainWindow")
+        already_exists = (kernel32.GetLastError() == 183)  # ERROR_ALREADY_EXISTS
+        return handle, already_exists
+    except Exception as e:
+        log_debug(f"Mutex check note: {e}")
+        return None, False
+
+def signal_existing_window():
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:8000/api/ui/show",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+def clear_stale_http_cache(storage_dir: str):
+    """Clears Edge WebView2 HTTP/code caches on boot while preserving login cookies & localStorage."""
+    import shutil
+    for sub in ("EBWebView\\Default\\Cache", "EBWebView\\Default\\Code Cache"):
+        p = os.path.join(storage_dir, sub)
+        if os.path.isdir(p):
+            try:
+                shutil.rmtree(p, ignore_errors=True)
+            except Exception:
+                pass
+
 try:
     log_debug("Importing PIL...")
     from PIL import Image, ImageDraw
@@ -215,9 +259,17 @@ def get_tray_icon_image():
 
 def main():
     log_debug("main() invoked.")
+    _mutex_handle, already_running = acquire_single_instance_mutex()
+    if already_running:
+        log_debug("Primary SentinelGridDefense window already running; summoning existing window and exiting duplicate instance.")
+        if signal_existing_window():
+            return
+        log_debug("Existing instance did not respond to /api/ui/show; checking health...")
+
     try:
         # 1. Start backend server thread if not already healthy
-        if is_port_in_use(8000) and wait_for_health(timeout=0.4):
+        external_server_present = is_port_in_use(8000) and wait_for_health(timeout=0.4)
+        if external_server_present:
             log_debug("Port 8000 already healthy.")
         else:
             log_debug("Port 8000 not active, starting server thread...")
@@ -259,8 +311,30 @@ def main():
         try:
             window.show()
             window.restore()
+            if os.name == "nt":
+                import ctypes
+                hwnd = ctypes.windll.user32.FindWindowW(None, "SentinelGrid Defense")
+                if hwnd:
+                    ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
         except Exception:
             pass
+
+    def ui_show_watcher():
+        import json
+        last_cnt = 0
+        while not is_shutting_down:
+            try:
+                with urllib.request.urlopen(f"{APP_URL}/api/ui/show-status", timeout=1.5) as resp:
+                    cnt = int(json.loads(resp.read().decode("utf-8", errors="ignore")).get("show_counter", 0))
+                if cnt > last_cnt:
+                    last_cnt = cnt
+                    show_dashboard()
+            except Exception:
+                pass
+            time.sleep(0.5)
+
+    threading.Thread(target=ui_show_watcher, daemon=True).start()
 
     def summon_jarvis_assistant():
         try:
@@ -352,9 +426,11 @@ def main():
 
     # 4. Start webview on main thread with persistent user data directory (disabling InPrivate mode so Google OAuth and session state persist)
     appdata_dir = os.environ.get("APPDATA") or os.path.expanduser("~")
-    storage_dir = os.path.join(appdata_dir, "SentinelGridDefense", "webview_cache")
+    cache_name = f"webview_cache_{os.getpid()}" if already_running else "webview_cache"
+    storage_dir = os.path.join(appdata_dir, "SentinelGridDefense", cache_name)
     try:
         os.makedirs(storage_dir, exist_ok=True)
+        clear_stale_http_cache(storage_dir)
     except Exception:
         pass
 
