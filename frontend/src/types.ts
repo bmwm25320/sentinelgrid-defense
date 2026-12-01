@@ -453,39 +453,107 @@ export interface ActiveAppInfo {
   detected_at: string;
 }
 
-export interface GeminiContextState {
+export interface JarvisVoicePreset {
+  id: string;
+  label: string;
+}
+
+export interface JarvisState {
+  assistant_name: string;
+  source_repo: string;
+  license: string;
   background_enabled: boolean;
+  orb_enabled: boolean;
   hotkey: string;
+  voice_mode: 'classic' | 'live';
+  live_voice: string;
+  speech_lang: string;
+  allow_actions: boolean;
+  voice_presets: JarvisVoicePreset[];
+  gemini_configured: boolean;
   current_app: ActiveAppInfo;
   last_external_app: ActiveAppInfo | null;
   recent_apps: ActiveAppInfo[];
   summon_counter: number;
+  pending_tasks_count: number;
+  total_tasks_count: number;
+  brain_notes_count: number;
+  routines_count: number;
+  ram_percent: number;
+  alerts_blocked: number;
 }
 
-export interface GeminiTaskOption {
+export interface JarvisTaskOption {
   id: string;
   title: string;
   description: string;
-  impact: 'SAFE' | 'FAST' | 'DEEP' | string;
+  impact: 'DAILY' | 'SAFE' | 'FAST' | 'DEEP' | string;
   action_type: string;
   params?: Record<string, any>;
 }
 
-export interface GeminiTaskPlan {
-  task: string;
+export interface JarvisChatResponse {
+  prompt: string;
   used_gemini_llm: boolean;
+  mode: 'assistant' | 'antivirus' | 'hybrid' | string;
+  reply: string;
+  options: JarvisTaskOption[];
+  auto_saved?: Record<string, any>;
   active_app: ActiveAppInfo | Record<string, any>;
-  analysis: string;
-  options: GeminiTaskOption[];
   planned_at: string;
 }
 
-export interface GeminiExecuteResult {
+export interface JarvisExecuteResult {
   status: string;
   action_type: string;
   summary: string;
   navigate_to?: string;
   details?: Record<string, any>;
+}
+
+export interface JarvisDailyTask {
+  id: string;
+  title: string;
+  due: string;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW' | string;
+  category: 'daily' | 'security' | 'work' | 'personal' | string;
+  completed: boolean;
+  created_at: string;
+}
+
+export interface JarvisRoutine {
+  id: string;
+  title: string;
+  schedule: string;
+  description: string;
+  action_type: string;
+  enabled: boolean;
+  last_run: string | null;
+  runs: number;
+}
+
+export interface JarvisBrainNote {
+  path: string;
+  title: string;
+  folder: string;
+  readonly: boolean;
+  size_bytes: number;
+  updated_at: string;
+  preview: string;
+  content: string;
+}
+
+export interface JarvisSecondBrain {
+  root_dir: string;
+  notes_count: number;
+  notes: JarvisBrainNote[];
+}
+
+export interface JarvisLiveConfig {
+  voice_mode: 'classic' | 'live';
+  live_voice: string;
+  live_model: string;
+  system_instruction: string;
 }
 
 export interface DiskJunkCategory {
@@ -692,6 +760,67 @@ export interface BinarySignatureAuditResult {
   unsigned_or_risky_count: number;
   binaries: BinarySignatureItem[];
   checked_at: string;
+}
+
+export interface LeftoverProcessItem {
+  id: string;
+  pid: number;
+  name: string;
+  exe: string;
+  memory_mb: number;
+  category: string;
+  reason: string;
+  confidence: 'HIGH' | 'MEDIUM' | string;
+}
+
+export interface LeftoverFolderItem {
+  id: string;
+  name: string;
+  path: string;
+  location_label: string;
+  size_mb: number;
+  file_count: number;
+  reason: string;
+  confidence: 'HIGH' | 'MEDIUM' | string;
+}
+
+export interface OrphanedStartupItem {
+  id: string;
+  name: string;
+  command: string;
+  exe_path: string;
+  reason: string;
+}
+
+export interface LeftoverScanResult {
+  app_filter: string;
+  processes: LeftoverProcessItem[];
+  residual_folders: LeftoverFolderItem[];
+  orphaned_startup: OrphanedStartupItem[];
+  summary: {
+    process_count: number;
+    total_ram_mb: number;
+    folder_count: number;
+    total_disk_mb: number;
+    startup_count: number;
+    installed_apps_count: number;
+    scanned_at: string;
+  };
+}
+
+export interface LeftoverCleanResult {
+  status: string;
+  stopped_processes: { pid: number; name: string; memory_mb: number }[];
+  stopped_count: number;
+  freed_ram_mb: number;
+  trimmed_processes_count: number;
+  deleted_folders: string[];
+  deleted_folders_count: number;
+  deleted_files_count: number;
+  freed_disk_mb: number;
+  removed_startup_entries: string[];
+  errors: string[];
+  cleaned_at: string;
 }
 
 

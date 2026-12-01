@@ -37,6 +37,7 @@ import { api } from '../api';
 import { FeatureInfo } from './FeatureInfo';
 import { SectionTabs, type SectionTabItem } from './SectionTabs';
 import { useUiFeedback } from './UiFeedback';
+import { LeftoverCleanerPanel } from './LeftoverCleanerPanel';
 import { SentinelDeviceGuard, isAndroidNativeApp } from '../plugins/sentinelDeviceGuard';
 
 interface DeviceHealthViewProps {
@@ -780,12 +781,30 @@ export const DeviceHealthView: React.FC<DeviceHealthViewProps> = ({
               />
             </button>
           </div>
+
+          {isAndroidApp && (
+            <LeftoverCleanerPanel
+              onCleanupDone={() => {
+                loadRamDiagnostics();
+                onRefreshData();
+              }}
+            />
+          )}
         </div>
       )}
 
       {/* TAB 2: CLEANUP & UPDATES */}
       {sectionTab === 'cleanup' && !isAndroidApp && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 animate-fade-in">
+        <div className="space-y-6 animate-fade-in">
+          <LeftoverCleanerPanel
+            onCleanupDone={() => {
+              loadRamDiagnostics();
+              loadKasperskySuitePanels();
+              onRefreshData();
+            }}
+          />
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {/* Disk Junk & Cache Cleaner */}
           <div className="defender-card p-5 space-y-3">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/[0.07]">
@@ -949,6 +968,7 @@ export const DeviceHealthView: React.FC<DeviceHealthViewProps> = ({
                 <div className={`w-4 h-4 rounded-full bg-white transition-transform ${bootAutoStart ? 'translate-x-6' : 'translate-x-0'}`} />
               </button>
             </div>
+          </div>
           </div>
         </div>
       )}

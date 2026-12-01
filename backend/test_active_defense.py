@@ -86,29 +86,50 @@ class TestWindowsActiveDefense(unittest.TestCase):
         self.assertEqual(client.get("/api/privacy/hardware-guard").status_code, 200)
         self.assertEqual(client.get("/api/usb/status").status_code, 200)
 
-    def test_06_gemini_background_copilot_plan_and_execute(self):
+    def test_06_jarvis_assistant_and_antivirus_worker(self):
         client = TestClient(engine.app)
-        # 1. Context & background toggle
-        ctx = client.get("/api/gemini/context")
-        self.assertEqual(ctx.status_code, 200)
-        ctx_json = ctx.json()
-        self.assertIn("hotkey", ctx_json)
-        self.assertEqual(ctx_json["hotkey"], "Ctrl+Shift+G")
+        # 1. State, Second Brain, and Daily Tasks
+        state_resp = client.get("/api/jarvis/state")
+        self.assertEqual(state_resp.status_code, 200)
+        state_json = state_resp.json()
+        self.assertEqual(state_json["assistant_name"], "JARVIS")
+        self.assertEqual(state_json["hotkey"], "Ctrl+Shift+J")
+        self.assertIn("EricTechPro/jarvis", state_json["source_repo"])
 
-        summon = client.post("/api/gemini/summon")
+        summon = client.post("/api/jarvis/summon")
         self.assertEqual(summon.status_code, 200)
         self.assertGreaterEqual(summon.json()["summon_counter"], 1)
 
-        # 2. Plan Task -> get Options
-        plan_resp = client.post("/api/gemini/plan", json={"task": "My laptop feels slow and check privacy"})
-        self.assertEqual(plan_resp.status_code, 200)
-        plan = plan_resp.json()
-        self.assertTrue(len(plan["options"]) >= 2)
+        # Second Brain safety rule: _raw must reject writes
+        raw_write = client.post(
+            "/api/jarvis/brain/note",
+            json={"path": "_raw/tamper.md", "content": "should fail"},
+        )
+        self.assertEqual(raw_write.status_code, 400)
 
-        # 3. Execute selected Option
-        chosen = plan["options"][0]
+        # Daily Task lifecycle
+        t_resp = client.post(
+            "/api/jarvis/tasks",
+            json={"title": "Verify JARVIS test task", "due": "Today", "priority": "HIGH", "category": "daily"},
+        )
+        self.assertEqual(t_resp.status_code, 200)
+        tid = t_resp.json()["task"]["id"]
+        tog = client.post(f"/api/jarvis/tasks/{tid}/toggle")
+        self.assertEqual(tog.status_code, 200)
+        self.assertTrue(tog.json()["task"]["completed"])
+        self.assertEqual(client.delete(f"/api/jarvis/tasks/{tid}").status_code, 200)
+
+        # 2. Chat planner (daily + antivirus hybrid)
+        chat_resp = client.post("/api/jarvis/chat", json={"prompt": "My laptop feels slow and check privacy"})
+        self.assertEqual(chat_resp.status_code, 200)
+        chat_json = chat_resp.json()
+        self.assertTrue(len(chat_json["options"]) >= 2)
+        self.assertTrue(bool(chat_json["reply"]))
+
+        # 3. Execute antivirus action + daily briefing via JARVIS worker
+        chosen = chat_json["options"][0]
         exec_resp = client.post(
-            "/api/gemini/execute",
+            "/api/jarvis/execute",
             json={
                 "option_id": chosen["id"],
                 "action_type": "hardware_privacy_audit",
@@ -118,6 +139,13 @@ class TestWindowsActiveDefense(unittest.TestCase):
         self.assertEqual(exec_resp.status_code, 200)
         self.assertEqual(exec_resp.json()["status"], "executed")
         self.assertIn("Privacy Audit", exec_resp.json()["summary"])
+
+        brief = client.post(
+            "/api/jarvis/execute",
+            json={"option_id": "brief", "action_type": "daily_briefing", "params": {}},
+        )
+        self.assertEqual(brief.status_code, 200)
+        self.assertIn("Daily Briefing", brief.json()["summary"])
 
     def test_07_useless_background_bloat_killer_and_ram_trim(self):
         # Verify bloat classifier protects OS/SentinelGrid/foreground while catching bloatware
@@ -190,7 +218,7 @@ class TestWindowsActiveDefense(unittest.TestCase):
         self.assertIn("application/zip", zip_res.headers.get("content-type", ""))
         self.assertTrue(zip_res.content.startswith(b"PK"))
 
-        plan_res = client.post("/api/gemini/plan", json={"task": "Open my bank portal in safe money"})
+        plan_res = client.post("/api/jarvis/chat", json={"prompt": "Open my bank portal in safe money"})
         self.assertEqual(plan_res.status_code, 200)
         self.assertTrue(any(opt["action_type"] == "open_safe_money" for opt in plan_res.json()["options"]))
 
@@ -309,6 +337,47 @@ class TestWindowsActiveDefense(unittest.TestCase):
             self.assertEqual(unwatch_res.status_code, 200)
         finally:
             shutil.rmtree(temp_trap_dir, ignore_errors=True)
+
+    def test_11_leftover_cleaner_scan_and_safe_cleanup(self):
+        import leftover_cleaner
+
+        # 1. Verify safety guard refuses protected or non-AppData directories
+        self.assertFalse(leftover_cleaner._is_safe_cleanup_root(r"C:\Windows"))
+        self.assertFalse(leftover_cleaner._is_safe_cleanup_root(r"C:\Program Files"))
+        local_app = os.environ.get("LOCALAPPDATA", "")
+        if local_app:
+            self.assertFalse(leftover_cleaner._is_safe_cleanup_root(local_app))
+            self.assertFalse(leftover_cleaner._is_safe_cleanup_root(os.path.join(local_app, "Microsoft")))
+
+            # 2. Plant a simulated uninstalled-app residual folder inside LocalAppData
+            fake_app_dir = os.path.join(local_app, "SGTestUninstalledApp_2026")
+            os.makedirs(os.path.join(fake_app_dir, "Cache"), exist_ok=True)
+            with open(os.path.join(fake_app_dir, "Cache", "stale.tmp"), "w", encoding="utf-8") as f:
+                f.write("leftover cache payload " * 100)
+
+            try:
+                client = TestClient(engine.app)
+                scan_res = client.get("/api/system/leftovers?app_filter=SGTestUninstalledApp_2026")
+                self.assertEqual(scan_res.status_code, 200)
+                data = scan_res.json()
+                matched_paths = [d["path"] for d in data["residual_folders"]]
+                self.assertIn(os.path.abspath(fake_app_dir), matched_paths)
+
+                clean_res = client.post(
+                    "/api/system/leftovers/clean",
+                    json={
+                        "process_pids": [],
+                        "folder_paths": [fake_app_dir, r"C:\Windows"],
+                        "startup_names": [],
+                    },
+                )
+                self.assertEqual(clean_res.status_code, 200)
+                clean_json = clean_res.json()
+                self.assertEqual(clean_json["deleted_folders_count"], 1)
+                self.assertFalse(os.path.exists(fake_app_dir))
+                self.assertTrue(any("protected" in e.lower() for e in clean_json["errors"]))
+            finally:
+                shutil.rmtree(fake_app_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

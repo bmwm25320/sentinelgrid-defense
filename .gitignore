@@ -36,4 +36,5 @@ backend/safe_backups/
 backend/deception_state.json
 backend/deception_traps/
 backend/deception_quarantine/
+backend/jarvis_data/
 frontend/android/app/google-services.json
