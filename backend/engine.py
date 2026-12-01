@@ -3822,13 +3822,14 @@ async def serve_spa_frontend(full_path: str):
     if not current_dist:
         raise HTTPException(status_code=404, detail="Frontend distribution directory not located.")
     
+    no_cache_headers = {"Cache-Control": "no-store, no-cache, must-revalidate"}
     target = os.path.join(current_dist, full_path)
     if full_path and os.path.isfile(target):
-        return FileResponse(target)
+        return FileResponse(target, headers=no_cache_headers if target.endswith(".html") else None)
         
     index_file = os.path.join(current_dist, "index.html")
     if os.path.exists(index_file):
-        return FileResponse(index_file)
+        return FileResponse(index_file, headers=no_cache_headers)
     raise HTTPException(status_code=404, detail="Frontend index.html not found")
 
 @app.on_event("shutdown")
