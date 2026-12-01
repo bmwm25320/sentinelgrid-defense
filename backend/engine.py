@@ -2946,7 +2946,7 @@ def get_jarvis_live_config():
     return {
         "voice_mode": prof.get("voice_mode", "classic"),
         "live_voice": prof.get("live_voice", "Charon"),
-        "live_model": "gemini-2.5-flash-native-audio-preview-12-2025",
+        "live_model": "gemini-3.8-live",
         "system_instruction": jarvis_assistant.build_system_instruction(snapshot),
     }
 

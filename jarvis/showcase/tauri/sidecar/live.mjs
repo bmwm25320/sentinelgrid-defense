@@ -114,9 +114,12 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
     if (c.turnComplete) { endTurn(); setState('listening'); }
   }
 
+  const isExpiredSession = (msg) => /session not found|expired|\b1008\b/i.test(String(msg ?? ''));
+
   function onClose(e) {
     const why = reasonFor(e?.reason);
     if (why) return fail(why, e.reason);
+    if (isExpiredSession(e?.reason) || e?.code === 1008) { handle = null; open(true); return; }
     if (!handle) return fail('dropped', e?.reason || `The Live call closed (code ${e?.code ?? '?'})`);
     open(true);
   }
@@ -146,6 +149,7 @@ export function createLive({ emit, key, model = DEFAULT_LIVE_MODEL, voice, syste
       setState('listening');
     } catch (err) {
       if (g !== gen || stopped) return;
+      if (resuming && handle && isExpiredSession(err?.message)) { handle = null; return open(true); }
       fail(reasonFor(err?.message) ?? 'network', err?.message);
     }
   }
