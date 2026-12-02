@@ -124,11 +124,11 @@ export const SidebarNav: React.FC<SidebarNavProps> = ({
     },
     {
       id: 'assistant',
-      label: 'JARVIS Assistant',
-      shortLabel: 'JARVIS',
+      label: 'AI Assistant',
+      shortLabel: 'AI Help',
       icon: Sparkles,
-      badge: 'JARVIS',
-      badgeColor: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30',
+      badge: 'Gemini',
+      badgeColor: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
       group: 'tools',
     },
   ];

@@ -453,107 +453,39 @@ export interface ActiveAppInfo {
   detected_at: string;
 }
 
-export interface JarvisVoicePreset {
-  id: string;
-  label: string;
-}
-
-export interface JarvisState {
-  assistant_name: string;
-  source_repo: string;
-  license: string;
+export interface GeminiContextState {
   background_enabled: boolean;
-  orb_enabled: boolean;
   hotkey: string;
-  voice_mode: 'classic' | 'live';
-  live_voice: string;
-  speech_lang: string;
-  allow_actions: boolean;
-  voice_presets: JarvisVoicePreset[];
-  gemini_configured: boolean;
   current_app: ActiveAppInfo;
   last_external_app: ActiveAppInfo | null;
   recent_apps: ActiveAppInfo[];
   summon_counter: number;
-  pending_tasks_count: number;
-  total_tasks_count: number;
-  brain_notes_count: number;
-  routines_count: number;
-  ram_percent: number;
-  alerts_blocked: number;
 }
 
-export interface JarvisTaskOption {
+export interface GeminiTaskOption {
   id: string;
   title: string;
   description: string;
-  impact: 'DAILY' | 'SAFE' | 'FAST' | 'DEEP' | string;
+  impact: 'SAFE' | 'FAST' | 'DEEP' | string;
   action_type: string;
   params?: Record<string, any>;
 }
 
-export interface JarvisChatResponse {
-  prompt: string;
+export interface GeminiTaskPlan {
+  task: string;
   used_gemini_llm: boolean;
-  mode: 'assistant' | 'antivirus' | 'hybrid' | string;
-  reply: string;
-  options: JarvisTaskOption[];
-  auto_saved?: Record<string, any>;
   active_app: ActiveAppInfo | Record<string, any>;
+  analysis: string;
+  options: GeminiTaskOption[];
   planned_at: string;
 }
 
-export interface JarvisExecuteResult {
+export interface GeminiExecuteResult {
   status: string;
   action_type: string;
   summary: string;
   navigate_to?: string;
   details?: Record<string, any>;
-}
-
-export interface JarvisDailyTask {
-  id: string;
-  title: string;
-  due: string;
-  priority: 'HIGH' | 'MEDIUM' | 'LOW' | string;
-  category: 'daily' | 'security' | 'work' | 'personal' | string;
-  completed: boolean;
-  created_at: string;
-}
-
-export interface JarvisRoutine {
-  id: string;
-  title: string;
-  schedule: string;
-  description: string;
-  action_type: string;
-  enabled: boolean;
-  last_run: string | null;
-  runs: number;
-}
-
-export interface JarvisBrainNote {
-  path: string;
-  title: string;
-  folder: string;
-  readonly: boolean;
-  size_bytes: number;
-  updated_at: string;
-  preview: string;
-  content: string;
-}
-
-export interface JarvisSecondBrain {
-  root_dir: string;
-  notes_count: number;
-  notes: JarvisBrainNote[];
-}
-
-export interface JarvisLiveConfig {
-  voice_mode: 'classic' | 'live';
-  live_voice: string;
-  live_model: string;
-  system_instruction: string;
 }
 
 export interface DiskJunkCategory {

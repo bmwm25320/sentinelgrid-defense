@@ -11,7 +11,7 @@ import { AuthGate } from './components/AuthGate';
 import { AdminAuditView } from './components/AdminAuditView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { SettingsModal } from './components/SettingsModal';
-import { JarvisOrb } from './components/JarvisOrb';
+import { GeminiBackgroundCopilot } from './components/GeminiBackgroundCopilot';
 import { UiFeedbackProvider } from './components/UiFeedback';
 import { api } from './api';
 import { auth, fbSignOut } from './firebase';
@@ -26,7 +26,7 @@ const TAB_TITLES: Record<string, { title: string; subtitle: string }> = {
   device: { title: 'Device Health & Speed', subtitle: 'Memory booster, cleanup, updates, and startup apps' },
   vault: { title: 'Encrypted Password Vault', subtitle: 'Local AES-256 credentials and leak checker' },
   deception: { title: 'Bait Traps & App Trust', subtitle: 'Early ransomware traps and publisher verification' },
-  assistant: { title: 'J.A.R.V.I.S. AI Assistant', subtitle: 'Daily tasks, Second Brain notes, voice commands & antivirus operations' },
+  assistant: { title: 'AI Security Assistant', subtitle: 'Ask questions and run security checks in plain English' },
   admin_audit: { title: 'Admin Central Audit Center', subtitle: 'Organization sign-in logs and PIN reset approvals' },
 };
 
@@ -707,12 +707,13 @@ export default function App() {
           onRefreshData={fetchAllData}
         />
 
-        {/* Always-On J.A.R.V.I.S. Floating HUD Orb */}
-        <JarvisOrb
+        {/* Always-On Background Gemini Co-Pilot */}
+        <GeminiBackgroundCopilot
           audit={audit}
           alerts={alerts}
           apiKey={apiKey}
           onNavigateTab={(tab) => navigateTo(tab)}
+          onStartQuickScan={handleStartQuickScan}
           onDataUpdated={fetchAllData}
         />
       </div>

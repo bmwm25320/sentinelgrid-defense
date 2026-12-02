@@ -42,7 +42,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 import active_defense
-import jarvis_assistant
+import gemini_copilot
 import kaspersky_suite
 import power_defense
 import deception_grid
@@ -1168,8 +1168,8 @@ usb_shield_thread = threading.Thread(target=usb_drive_shield_loop, daemon=True)
 usb_shield_thread.start()
 log_event("SUCCESS", "CORE", "Real-Time USB Removable Drive Auto-Shield armed.")
 
-jarvis_assistant.start_background_tracker()
-log_event("SUCCESS", "JARVIS_AI", "JARVIS Personal Assistant & Antivirus Worker tracker armed (Ctrl+Shift+J ready).")
+gemini_copilot.start_background_tracker()
+log_event("SUCCESS", "GEMINI_COPILOT", "Background Gemini Cross-App Context Tracker armed (Ctrl+Shift+G ready).")
 
 # ==================== FASTAPI APP ====================
 
@@ -1271,33 +1271,18 @@ class VaultBreachCheckRequest(BaseModel):
     pin: str
     user_id: Optional[str] = "default"
 
-class JarvisSettingsRequest(BaseModel):
-    voice_mode: Optional[str] = None
-    live_voice: Optional[str] = None
-    speech_lang: Optional[str] = None
-    allow_actions: Optional[bool] = None
-    orb_enabled: Optional[bool] = None
+class GeminiBackgroundRequest(BaseModel):
+    enabled: bool
 
-class JarvisChatRequest(BaseModel):
-    prompt: str
+class GeminiPlanRequest(BaseModel):
+    task: str
     api_key: Optional[str] = ""
     active_app: Optional[Dict[str, Any]] = None
 
-class JarvisExecuteRequest(BaseModel):
+class GeminiExecuteRequest(BaseModel):
     option_id: Optional[str] = ""
     action_type: str
     params: Optional[Dict[str, Any]] = None
-
-class JarvisTaskRequest(BaseModel):
-    title: str
-    due: Optional[str] = "Today"
-    priority: Optional[str] = "MEDIUM"
-    category: Optional[str] = "daily"
-
-class JarvisBrainNoteRequest(BaseModel):
-    path: str
-    content: str
-    append: Optional[bool] = False
 
 class JunkCleanRequest(BaseModel):
     category_ids: Optional[List[str]] = None
@@ -2260,7 +2245,7 @@ def get_ram_diagnostics():
     percent = vm.percent
 
     family_pids = get_current_family_pids()
-    fg_info = jarvis_assistant.active_app_state.get("current_app") or {}
+    fg_info = gemini_copilot.active_app_state.get("current_app") or {}
     fg_pid = fg_info.get("pid") or 0
 
     top_apps = []
@@ -2352,7 +2337,7 @@ def optimize_ram(payload: RamOptimizeRequest):
     reclaimed_mb = 0.0
     family_pids = get_current_family_pids()
 
-    fg_info = jarvis_assistant.active_app_state.get("current_app") or {}
+    fg_info = gemini_copilot.active_app_state.get("current_app") or {}
     fg_pid = fg_info.get("pid") or 0
 
     diag = get_ram_diagnostics()
@@ -2819,290 +2804,69 @@ def run_usb_shield_scan(payload: Optional[UsbScanRequest] = None):
         usb_shield_state["last_scan"] = results[-1]
     return {"status": "completed", "results": results}
 
-# ==================== JARVIS AI ASSISTANT & ANTIVIRUS WORKER API ====================
+# ==================== BACKGROUND GEMINI CO-PILOT API ====================
 
-@app.get("/api/jarvis/state")
-def get_jarvis_state():
-    vm = psutil.virtual_memory()
-    prof = jarvis_assistant.get_profile()
-    tasks = jarvis_assistant.list_tasks()
-    routines = jarvis_assistant.list_routines()
-    brain = jarvis_assistant.list_second_brain()
+@app.get("/api/gemini/context")
+def get_gemini_background_context():
     return {
-        "assistant_name": prof.get("assistant_name", "JARVIS"),
-        "source_repo": "https://github.com/EricTechPro/jarvis",
-        "license": "AGPL-3.0",
-        "background_enabled": jarvis_assistant.active_app_state["background_enabled"],
-        "orb_enabled": prof.get("orb_enabled", True),
-        "hotkey": jarvis_assistant.active_app_state["hotkey"],
-        "voice_mode": prof.get("voice_mode", "classic"),
-        "live_voice": prof.get("live_voice", "Charon"),
-        "speech_lang": prof.get("speech_lang", "auto"),
-        "allow_actions": prof.get("allow_actions", True),
-        "voice_presets": jarvis_assistant.VOICE_PRESETS,
-        "gemini_configured": bool(jarvis_assistant.get_gemini_api_key()),
-        "current_app": jarvis_assistant.active_app_state["current_app"],
-        "last_external_app": jarvis_assistant.active_app_state["last_external_app"],
-        "recent_apps": jarvis_assistant.active_app_state["recent_apps"][:6],
-        "summon_counter": jarvis_assistant.active_app_state["summon_counter"],
-        "pending_tasks_count": sum(1 for t in tasks if not t.get("completed")),
-        "total_tasks_count": len(tasks),
-        "brain_notes_count": brain["notes_count"],
-        "routines_count": len(routines),
-        "ram_percent": round(vm.percent, 1),
-        "alerts_blocked": len(alerts_store),
+        "background_enabled": gemini_copilot.active_app_state["background_enabled"],
+        "hotkey": gemini_copilot.active_app_state["hotkey"],
+        "current_app": gemini_copilot.active_app_state["current_app"],
+        "last_external_app": gemini_copilot.active_app_state["last_external_app"],
+        "recent_apps": gemini_copilot.active_app_state["recent_apps"][:6],
+        "summon_counter": gemini_copilot.active_app_state["summon_counter"],
     }
 
-@app.post("/api/jarvis/settings")
-def update_jarvis_settings(payload: JarvisSettingsRequest):
-    prof = jarvis_assistant.update_profile(payload.model_dump())
+@app.post("/api/gemini/background-mode")
+def set_gemini_background_mode(payload: GeminiBackgroundRequest):
+    gemini_copilot.active_app_state["background_enabled"] = bool(payload.enabled)
     log_event(
         "INFO",
-        "JARVIS_AI",
-        f"Updated JARVIS settings (mode={prof.get('voice_mode')}, voice={prof.get('live_voice')}, orb={prof.get('orb_enabled')}).",
+        "GEMINI_COPILOT",
+        f"Background Cross-App Gemini Co-Pilot {'ENABLED' if payload.enabled else 'PAUSED'}"
     )
     return {
-        "status": "updated",
-        "profile": prof,
-        "background_enabled": jarvis_assistant.active_app_state["background_enabled"],
-        "hotkey": jarvis_assistant.active_app_state["hotkey"],
+        "background_enabled": gemini_copilot.active_app_state["background_enabled"],
+        "hotkey": gemini_copilot.active_app_state["hotkey"],
     }
 
-@app.post("/api/jarvis/summon")
-def summon_jarvis_assistant():
-    cnt = jarvis_assistant.request_jarvis_summon()
+@app.post("/api/gemini/summon")
+def summon_gemini_copilot():
+    cnt = gemini_copilot.request_copilot_summon()
     return {
         "summon_counter": cnt,
-        "last_external_app": jarvis_assistant.active_app_state["last_external_app"],
+        "last_external_app": gemini_copilot.active_app_state["last_external_app"],
     }
 
-@app.get("/api/jarvis/tasks")
-def get_jarvis_tasks():
-    tasks = jarvis_assistant.list_tasks()
-    return {"tasks": tasks, "pending_count": sum(1 for t in tasks if not t.get("completed"))}
-
-@app.post("/api/jarvis/tasks")
-def create_jarvis_task(payload: JarvisTaskRequest):
-    try:
-        task = jarvis_assistant.add_task(
-            title=payload.title,
-            due=payload.due or "Today",
-            priority=payload.priority or "MEDIUM",
-            category=payload.category or "daily",
-        )
-        log_event("INFO", "JARVIS_AI", f"Added daily task: {task['title']}")
-        return {"status": "created", "task": task}
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-
-@app.post("/api/jarvis/tasks/{task_id}/toggle")
-def toggle_jarvis_task(task_id: str):
-    updated = jarvis_assistant.toggle_task(task_id)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Task not found.")
-    return {"status": "updated", "task": updated}
-
-@app.delete("/api/jarvis/tasks/{task_id}")
-def delete_jarvis_task(task_id: str):
-    if not jarvis_assistant.delete_task(task_id):
-        raise HTTPException(status_code=404, detail="Task not found.")
-    return {"status": "deleted", "task_id": task_id}
-
-@app.get("/api/jarvis/brain")
-def get_jarvis_second_brain():
-    return jarvis_assistant.list_second_brain()
-
-@app.post("/api/jarvis/brain/note")
-def save_jarvis_brain_note(payload: JarvisBrainNoteRequest):
-    try:
-        res = jarvis_assistant.save_second_brain_note(
-            rel_path=payload.path,
-            content=payload.content,
-            append=bool(payload.append),
-        )
-        log_event("INFO", "JARVIS_AI", f"Saved Second Brain note: {res['path']}")
-        return res
-    except ValueError as ve:
-        raise HTTPException(status_code=400, detail=str(ve))
-
-@app.get("/api/jarvis/routines")
-def get_jarvis_routines():
-    return {"routines": jarvis_assistant.list_routines()}
-
-@app.post("/api/jarvis/routines/{routine_id}/toggle")
-def toggle_jarvis_routine(routine_id: str):
-    updated = jarvis_assistant.toggle_routine(routine_id)
-    if not updated:
-        raise HTTPException(status_code=404, detail="Routine not found.")
-    return {"status": "updated", "routine": updated}
-
-@app.post("/api/jarvis/routines/{routine_id}/run")
-def run_jarvis_routine(routine_id: str, background_tasks: BackgroundTasks):
-    routines = jarvis_assistant.list_routines()
-    routine = next((r for r in routines if r.get("id") == routine_id), None)
-    if not routine:
-        raise HTTPException(status_code=404, detail="Routine not found.")
-    res = execute_jarvis_option(
-        JarvisExecuteRequest(option_id=routine_id, action_type=routine["action_type"], params={}),
-        background_tasks,
-    )
-    updated_r = jarvis_assistant.mark_routine_run(routine_id)
-    return {"status": "executed", "routine": updated_r, "result": res}
-
-@app.get("/api/jarvis/live-config")
-def get_jarvis_live_config():
-    prof = jarvis_assistant.get_profile()
+@app.post("/api/gemini/plan")
+def plan_gemini_copilot_task(payload: GeminiPlanRequest):
+    if not payload.task.strip():
+        raise HTTPException(status_code=400, detail="Task prompt cannot be empty.")
     vm = psutil.virtual_memory()
-    snapshot = {
-        "ram_percent": round(vm.percent, 1),
-        "alerts_blocked": len(alerts_store),
-        "active_app": jarvis_assistant.active_app_state.get("last_external_app") or jarvis_assistant.active_app_state.get("current_app"),
-    }
-    return {
-        "voice_mode": prof.get("voice_mode", "classic"),
-        "live_voice": prof.get("live_voice", "Charon"),
-        "live_model": "gemini-3.8-live",
-        "system_instruction": jarvis_assistant.build_system_instruction(snapshot),
-    }
-
-@app.post("/api/jarvis/chat")
-def chat_with_jarvis(payload: JarvisChatRequest):
-    if not payload.prompt.strip():
-        raise HTTPException(status_code=400, detail="Prompt cannot be empty.")
-    vm = psutil.virtual_memory()
-    audit_snap = get_device_audit_cached() if callable(globals().get("get_device_audit_cached")) else {}
     device_summary = {
         "cpu_percent": psutil.cpu_percent(interval=None),
         "ram_percent": round(vm.percent, 1),
         "alerts_blocked": len(alerts_store),
-        "security_score": audit_snap.get("security_score", 94) if isinstance(audit_snap, dict) else 94,
         "shield_config": shield_config,
     }
-    res = jarvis_assistant.plan_jarvis_response(
-        prompt=payload.prompt.strip(),
+    plan = gemini_copilot.plan_task_options(
+        task=payload.task.strip(),
         api_key=payload.api_key or "",
         explicit_active_app=payload.active_app,
         device_summary=device_summary,
     )
     log_event(
         "INFO",
-        "JARVIS_AI",
-        f"JARVIS responded ({res.get('mode', 'hybrid')}) with {len(res.get('options', []))} action options.",
+        "GEMINI_COPILOT",
+        f"Planned {len(plan.get('options', []))} options for task: '{payload.task[:50]}'"
     )
-    return res
+    return plan
 
-@app.post("/api/jarvis/execute")
-def execute_jarvis_option(payload: JarvisExecuteRequest, background_tasks: BackgroundTasks):
+@app.post("/api/gemini/execute")
+def execute_gemini_copilot_option(payload: GeminiExecuteRequest, background_tasks: BackgroundTasks):
     action = (payload.action_type or "").strip()
     params = payload.params or {}
-    log_event("INFO", "JARVIS_AI", f"Executing JARVIS action: {action}")
-
-    if action == "add_task":
-        try:
-            t = jarvis_assistant.add_task(
-                title=str(params.get("title") or "Untitled daily task"),
-                due=str(params.get("due") or "Today"),
-                priority=str(params.get("priority") or "MEDIUM"),
-                category=str(params.get("category") or "daily"),
-            )
-            return {
-                "status": "executed",
-                "action_type": action,
-                "summary": f"Added daily task: '{t['title']}' (Due: {t['due']}, Priority: {t['priority']}).",
-                "details": t,
-            }
-        except ValueError as ve:
-            raise HTTPException(status_code=400, detail=str(ve))
-
-    if action == "add_memory":
-        text = str(params.get("text") or "").strip()
-        if not text:
-            raise HTTPException(status_code=400, detail="Missing 'text' for add_memory.")
-        saved = jarvis_assistant.append_memory_bullet(text)
-        return {
-            "status": "executed",
-            "action_type": action,
-            "summary": f"Saved memory into Second Brain ({saved['path']}): {text}",
-            "details": saved,
-        }
-
-    if action == "daily_briefing":
-        vm = psutil.virtual_memory()
-        tasks = [t for t in jarvis_assistant.list_tasks() if not t.get("completed")]
-        family_pids = get_current_family_pids()
-        fg_info = jarvis_assistant.active_app_state.get("current_app") or {}
-        fg_pid = int(fg_info.get("pid") or 0)
-        leftovers = leftover_cleaner.scan_all_leftovers(
-            is_protected_fn=lambda pn, pd: is_protected_process(pn, pd, family_pids),
-            fg_pid=fg_pid,
-        )
-        lsum = leftovers["summary"]
-        top_tasks = ", ".join(t["title"] for t in tasks[:3]) or "No pending tasks"
-        return {
-            "status": "executed",
-            "action_type": action,
-            "summary": (
-                f"Daily Briefing: {len(tasks)} pending task(s) [{top_tasks}]. "
-                f"System RAM at {round(vm.percent, 1)}%, Alerts intercepted: {len(alerts_store)}, "
-                f"Leftover cleaner spotted {lsum['process_count']} orphan process(es) and {lsum['folder_count']} residual folder(s) "
-                f"({lsum['total_ram_mb']} MB RAM / {lsum['total_disk_mb']} MB disk)."
-            ),
-            "details": {
-                "pending_tasks": tasks[:6],
-                "ram_percent": round(vm.percent, 1),
-                "alerts_blocked": len(alerts_store),
-                "leftovers_summary": lsum,
-            },
-        }
-
-    if action == "open_target":
-        target = str(params.get("target") or "").strip()
-        try:
-            opened = jarvis_assistant.safe_open_target(target)
-            return {
-                "status": "executed",
-                "action_type": action,
-                "summary": f"Opened `{opened['opened']}` safely.",
-                "details": opened,
-            }
-        except ValueError as ve:
-            return {
-                "status": "blocked",
-                "action_type": action,
-                "summary": str(ve),
-                "details": {"target": target},
-            }
-
-    if action == "leftover_scan":
-        res = scan_uninstalled_app_leftovers()
-        s = res["summary"]
-        return {
-            "status": "executed",
-            "action_type": action,
-            "summary": (
-                f"Leftover Sweep found {s['process_count']} inactive background process(es) ({s['total_ram_mb']} MB RAM), "
-                f"{s['folder_count']} residual folder(s) ({s['total_disk_mb']} MB), and {s['startup_count']} stale startup entry(s)."
-            ),
-            "details": res,
-        }
-
-    if action == "leftover_clean":
-        scan = scan_uninstalled_app_leftovers()
-        pids = [p["pid"] for p in scan.get("leftover_processes", [])]
-        folders = [f["path"] for f in scan.get("residual_folders", [])]
-        startups = [s["name"] for s in scan.get("broken_startup_entries", [])]
-        cleaned = clean_uninstalled_app_leftovers(
-            LeftoverCleanRequest(process_pids=pids, folder_paths=folders, startup_names=startups)
-        )
-        return {
-            "status": "executed",
-            "action_type": action,
-            "summary": (
-                f"Leftover Cleanup complete: stopped {cleaned['stopped_count']} process(es), "
-                f"freed {cleaned['freed_ram_mb']} MB RAM and {cleaned['freed_disk_mb']} MB disk space."
-            ),
-            "details": cleaned,
-        }
+    log_event("INFO", "GEMINI_COPILOT", f"Executing chosen Co-Pilot option: {action}")
 
     if action == "boost_ram":
         res = optimize_ram(RamOptimizeRequest(pids=[], trim_working_sets=True))
@@ -3234,7 +2998,7 @@ def execute_jarvis_option(payload: JarvisExecuteRequest, background_tasks: Backg
         ip_val = str(params.get("ip") or "").strip()
         if not ip_val:
             raise HTTPException(status_code=400, detail="Missing 'ip' parameter for block_ip action.")
-        res = block_network_ip(BlockIpRequest(ip=ip_val, reason=str(params.get("reason") or "JARVIS Antivirus Firewall Block")))
+        res = block_network_ip(BlockIpRequest(ip=ip_val, reason=str(params.get("reason") or "Gemini Co-Pilot Firewall Block")))
         return {
             "status": "executed",
             "action_type": action,
@@ -3245,7 +3009,7 @@ def execute_jarvis_option(payload: JarvisExecuteRequest, background_tasks: Backg
     if action == "inspect_active_app":
         pid_val = int(params.get("pid") or 0)
         pname_val = str(params.get("process_name") or "")
-        forensics = jarvis_assistant.inspect_process_forensics(pid_val, pname_val)
+        forensics = gemini_copilot.inspect_process_forensics(pid_val, pname_val)
         return {
             "status": "executed",
             "action_type": action,
@@ -3330,7 +3094,7 @@ def execute_jarvis_option(payload: JarvisExecuteRequest, background_tasks: Backg
     return {
         "status": "executed",
         "action_type": action,
-        "summary": f"Completed JARVIS action '{action}'.",
+        "summary": f"Completed Co-Pilot action '{action}'.",
         "details": params,
     }
 
@@ -3435,7 +3199,7 @@ def clean_system_junk(payload: Optional[JunkCleanRequest] = None):
 @app.get("/api/system/leftovers")
 def scan_uninstalled_app_leftovers(app_filter: Optional[str] = None):
     family_pids = get_current_family_pids()
-    fg_info = jarvis_assistant.active_app_state.get("current_app") or {}
+    fg_info = gemini_copilot.active_app_state.get("current_app") or {}
     fg_pid = int(fg_info.get("pid") or 0)
     res = leftover_cleaner.scan_all_leftovers(
         is_protected_fn=lambda pn, pd: is_protected_process(pn, pd, family_pids),
@@ -3454,7 +3218,7 @@ def scan_uninstalled_app_leftovers(app_filter: Optional[str] = None):
 @app.post("/api/system/leftovers/clean")
 def clean_uninstalled_app_leftovers(payload: LeftoverCleanRequest):
     family_pids = get_current_family_pids()
-    fg_info = jarvis_assistant.active_app_state.get("current_app") or {}
+    fg_info = gemini_copilot.active_app_state.get("current_app") or {}
     fg_pid = int(fg_info.get("pid") or 0)
     res = leftover_cleaner.clean_leftovers(
         process_pids=payload.process_pids,
@@ -3791,7 +3555,7 @@ def privacy_policy_page():
 <li><code>QUERY_ALL_PACKAGES</code>: Used exclusively on-device to inspect installed applications for sideloaded APKs, banking trojan permission combinations, and hidden stalkerware. Application inventories are never sold or uploaded to ad networks.</li>
 <li><code>BIND_NOTIFICATION_LISTENER_SERVICE</code>: Used locally on-device solely to extract URLs inside incoming notifications and warn the user of phishing links. Message text is never transmitted or stored off-device.</li>
 <li><code>PACKAGE_USAGE_STATS</code> &amp; <code>USE_BIOMETRIC</code>: Used strictly locally for the optional Biometric App Lock feature to protect user-selected apps.</li>
-<li><code>SYSTEM_ALERT_WINDOW</code>: Displays the user-initiated JARVIS AI Assistant &amp; Antivirus Worker floating orb overlay.</li>
+<li><code>SYSTEM_ALERT_WINDOW</code>: Displays the user-initiated Gemini Security Co-Pilot floating overlay.</li>
 <li><code>ACCESS_FINE_LOCATION</code> / <code>ACCESS_COARSE_LOCATION</code>: Accessed strictly when the user triggers Anti-Theft location recovery.</li>
 </ul>
 <h2>2. Authentication &amp; Vault</h2>

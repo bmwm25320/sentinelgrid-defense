@@ -24,13 +24,9 @@ import type {
   HardwarePrivacyStatus,
   UsbShieldStatus,
   UsbScanResult,
-  JarvisState,
-  JarvisChatResponse,
-  JarvisExecuteResult,
-  JarvisDailyTask,
-  JarvisRoutine,
-  JarvisSecondBrain,
-  JarvisLiveConfig,
+  GeminiContextState,
+  GeminiTaskPlan,
+  GeminiExecuteResult,
   ActiveAppInfo,
   DiskJunkScanResult,
   DiskJunkCleanResult,
@@ -545,51 +541,45 @@ export const api = {
     return handleResponse<{ status: string; message?: string; results: UsbScanResult[] }>(res);
   },
 
-  getJarvisState: async (): Promise<JarvisState> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/state`);
-    return handleResponse<JarvisState>(res);
+  getGeminiContext: async (): Promise<GeminiContextState> => {
+    const res = await fetch(`${BASE_URL}/api/gemini/context`);
+    return handleResponse<GeminiContextState>(res);
   },
 
-  updateJarvisSettings: async (patch: {
-    voice_mode?: 'classic' | 'live';
-    live_voice?: string;
-    speech_lang?: string;
-    allow_actions?: boolean;
-    orb_enabled?: boolean;
-  }): Promise<{ status: string; background_enabled: boolean; hotkey: string }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/settings`, {
+  setGeminiBackgroundMode: async (enabled: boolean): Promise<{ background_enabled: boolean; hotkey: string }> => {
+    const res = await fetch(`${BASE_URL}/api/gemini/background-mode`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(patch),
+      body: JSON.stringify({ enabled }),
     });
-    return handleResponse<{ status: string; background_enabled: boolean; hotkey: string }>(res);
+    return handleResponse<{ background_enabled: boolean; hotkey: string }>(res);
   },
 
-  chatWithJarvis: async (
-    prompt: string,
+  planGeminiTask: async (
+    task: string,
     apiKey?: string,
     activeApp?: ActiveAppInfo | null
-  ): Promise<JarvisChatResponse> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/chat`, {
+  ): Promise<GeminiTaskPlan> => {
+    const res = await fetch(`${BASE_URL}/api/gemini/plan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, api_key: apiKey || '', active_app: activeApp || null }),
+      body: JSON.stringify({ task, api_key: apiKey || '', active_app: activeApp || null }),
     });
-    return handleResponse<JarvisChatResponse>(res);
+    return handleResponse<GeminiTaskPlan>(res);
   },
 
-  executeJarvisOption: async (
+  executeGeminiOption: async (
     optionId: string,
     actionType: string,
     params?: Record<string, any>
-  ): Promise<JarvisExecuteResult> => {
+  ): Promise<GeminiExecuteResult> => {
     try {
-      const res = await fetch(`${BASE_URL}/api/jarvis/execute`, {
+      const res = await fetch(`${BASE_URL}/api/gemini/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ option_id: optionId, action_type: actionType, params: params || {} }),
       });
-      return handleResponse<JarvisExecuteResult>(res);
+      return handleResponse<GeminiExecuteResult>(res);
     } catch (err) {
       if (isAndroidNativeApp()) {
         if (actionType === 'boost_ram' || actionType === 'kill_useless_bloat') {
@@ -617,77 +607,6 @@ export const api = {
       }
       throw err;
     }
-  },
-
-  getJarvisTasks: async (): Promise<{ tasks: JarvisDailyTask[]; pending_count: number }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/tasks`);
-    return handleResponse<{ tasks: JarvisDailyTask[]; pending_count: number }>(res);
-  },
-
-  addJarvisTask: async (payload: {
-    title: string;
-    due?: string;
-    priority?: string;
-    category?: string;
-  }): Promise<{ status: string; task: JarvisDailyTask }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/tasks`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-    return handleResponse<{ status: string; task: JarvisDailyTask }>(res);
-  },
-
-  toggleJarvisTask: async (taskId: string): Promise<{ status: string; task: JarvisDailyTask }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/tasks/${encodeURIComponent(taskId)}/toggle`, {
-      method: 'POST',
-    });
-    return handleResponse<{ status: string; task: JarvisDailyTask }>(res);
-  },
-
-  deleteJarvisTask: async (taskId: string): Promise<{ status: string; task_id: string }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/tasks/${encodeURIComponent(taskId)}`, {
-      method: 'DELETE',
-    });
-    return handleResponse<{ status: string; task_id: string }>(res);
-  },
-
-  getJarvisSecondBrain: async (): Promise<JarvisSecondBrain> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/brain`);
-    return handleResponse<JarvisSecondBrain>(res);
-  },
-
-  saveJarvisBrainNote: async (path: string, content: string, append = false): Promise<{ status: string; path: string; bytes: number }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/brain/note`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, content, append }),
-    });
-    return handleResponse<{ status: string; path: string; bytes: number }>(res);
-  },
-
-  getJarvisRoutines: async (): Promise<{ routines: JarvisRoutine[] }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/routines`);
-    return handleResponse<{ routines: JarvisRoutine[] }>(res);
-  },
-
-  toggleJarvisRoutine: async (routineId: string): Promise<{ status: string; routine: JarvisRoutine }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/routines/${encodeURIComponent(routineId)}/toggle`, {
-      method: 'POST',
-    });
-    return handleResponse<{ status: string; routine: JarvisRoutine }>(res);
-  },
-
-  runJarvisRoutine: async (routineId: string): Promise<{ status: string; routine: JarvisRoutine; result: JarvisExecuteResult }> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/routines/${encodeURIComponent(routineId)}/run`, {
-      method: 'POST',
-    });
-    return handleResponse<{ status: string; routine: JarvisRoutine; result: JarvisExecuteResult }>(res);
-  },
-
-  getJarvisLiveConfig: async (): Promise<JarvisLiveConfig> => {
-    const res = await fetch(`${BASE_URL}/api/jarvis/live-config`);
-    return handleResponse<JarvisLiveConfig>(res);
   },
 
   scanDiskJunk: async (): Promise<DiskJunkScanResult> => {

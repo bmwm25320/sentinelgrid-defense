@@ -295,8 +295,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <Sparkles className="w-5 h-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <div className="text-[11px] text-slate-400">Daily Tasks &amp; Security</div>
-            <div className="text-sm font-semibold text-cyan-300 truncate">Ask J.A.R.V.I.S.</div>
+            <div className="text-[11px] text-slate-400">Need Help?</div>
+            <div className="text-sm font-semibold text-emerald-300 truncate">Ask AI Assistant</div>
           </div>
           <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
         </button>
