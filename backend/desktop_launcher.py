@@ -40,15 +40,23 @@ os.environ.setdefault(
     "--disable-gpu-compositing --disable-gpu-sandbox",
 )
 
+_SINGLE_INSTANCE_MUTEX = None
+
 def acquire_single_instance_mutex():
     """Returns (mutex_handle, already_running_bool) using a Windows named Mutex."""
+    global _SINGLE_INSTANCE_MUTEX
     if os.name != "nt":
         return None, False
     try:
         import ctypes
-        kernel32 = ctypes.windll.kernel32
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_bool, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
         handle = kernel32.CreateMutexW(None, False, "Local\\SentinelGridDefense_MainWindow")
-        already_exists = (kernel32.GetLastError() == 183)  # ERROR_ALREADY_EXISTS
+        last_err = ctypes.get_last_error()
+        already_exists = (last_err == 183)  # ERROR_ALREADY_EXISTS
+        if handle and not already_exists:
+            _SINGLE_INSTANCE_MUTEX = handle
         return handle, already_exists
     except Exception as e:
         log_debug(f"Mutex check note: {e}")
@@ -262,9 +270,11 @@ def main():
     _mutex_handle, already_running = acquire_single_instance_mutex()
     if already_running:
         log_debug("Primary SentinelGridDefense window already running; summoning existing window and exiting duplicate instance.")
-        if signal_existing_window():
-            return
-        log_debug("Existing instance did not respond to /api/ui/show; checking health...")
+        for _ in range(20):
+            if signal_existing_window():
+                return
+            time.sleep(0.5)
+        return
 
     try:
         # 1. Start backend server thread if not already healthy
